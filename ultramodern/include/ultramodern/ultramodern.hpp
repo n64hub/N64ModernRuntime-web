@@ -145,6 +145,14 @@ struct gfx_callbacks_t {
 };
 
 bool is_game_started();
+
+/**
+ * Shows a framebuffer from the moment the game swaps it in (osViSwapBuffer), not from the VI after: the screen update
+ * for it is queued at the swap, and the VI after it queues none for the same registers. The renderer then presents a
+ * frame a VI sooner (16.7 ms at NTSC's 60). Only with ULTRAMODERN_SCREEN_UPDATE_AFTER_VI; off unless set. Any thread.
+ */
+void set_present_at_swap(bool present_at_swap);
+
 void quit();
 void join_event_threads();
 void join_thread_cleaner_thread();

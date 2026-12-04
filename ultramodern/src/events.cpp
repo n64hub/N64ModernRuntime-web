@@ -84,6 +84,10 @@ static struct {
         ViState states[2];
         ultramodern::renderer::ViRegs regs;
         ultramodern::renderer::ViRegs update_screen_regs;
+        // The registers a swap queued a screen update for (set_present_at_swap), which the VI after it then doesn't
+        // queue again. Under message_mutex.
+        ultramodern::renderer::ViRegs swap_regs;
+        bool swap_regs_queued = false;
 
         ViState* get_next_state() {
             return &states[cur_state ^ 1];
@@ -463,8 +467,18 @@ void vi_thread_func() {
         // The screen update shows the framebuffer this VI swaps in, queued right behind the workloads that drew it and
         // before the next frame's. Queued before the swap, it showed the one swapped in at the VI before: a VI late, after
         // the next frame's first workloads, where RT64_GAME_FRAME_WORKLOADS ends a game frame at its framebuffer's present.
-        events_context.vi.update_vi();
-        events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
+        // A framebuffer a swap queued already (set_present_at_swap) isn't queued again by the VI after it: two updates
+        // for one frame a VI apart had RT64 present one of them in place of the other, and frames went unshown.
+        {
+            std::lock_guard lock{ events_context.message_mutex };
+            events_context.vi.update_vi();
+            const bool queued_at_swap = events_context.vi.swap_regs_queued &&
+                (std::memcmp(&events_context.vi.swap_regs, &events_context.vi.regs, sizeof(events_context.vi.regs)) == 0);
+            events_context.vi.swap_regs_queued = false;
+            if (!queued_at_swap) {
+                events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
+            }
+        }
 #else
         // Queue a screen update for the graphics thread with the current VI register state.
         // Doing this before the VI update is equivalent to updating the screen after the previous frame's scanout finished.
@@ -727,9 +741,27 @@ void set_dummy_vi(bool odd) {
     }
 }
 
+static std::atomic<bool> present_at_swap{ false };
+
+void ultramodern::set_present_at_swap(bool present_at_swap_) {
+    present_at_swap.store(present_at_swap_, std::memory_order_relaxed);
+}
+
 extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
     std::lock_guard lock{ events_context.message_mutex };
     events_context.vi.get_next_state()->framebuffer = frameBufPtr;
+#if ULTRAMODERN_SCREEN_UPDATE_AFTER_VI
+    // The screen update for the framebuffer swapped in, queued now behind the workloads that drew it, as the VI after
+    // would queue it (set_present_at_swap). Before the game starts the VI thread shows its own dummy framebuffers, and
+    // before a mode is set update_vi() has nothing to show.
+    if (present_at_swap.load(std::memory_order_relaxed) && ultramodern::is_game_started() &&
+        (events_context.vi.get_next_state()->mode != nullptr)) {
+        events_context.vi.update_vi();
+        events_context.vi.swap_regs = events_context.vi.regs;
+        events_context.vi.swap_regs_queued = true;
+        events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
+    }
+#endif
 }
 
 extern "C" void osViSetMode(RDRAM_ARG PTR(OSViMode) mode_) {
