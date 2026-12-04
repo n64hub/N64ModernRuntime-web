@@ -766,7 +766,10 @@ extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
     if (present_at_swap.load(std::memory_order_relaxed) && ultramodern::is_game_started() &&
         (events_context.vi.get_next_state()->mode != nullptr)) {
         events_context.vi.update_vi();
-        events_context.action_queue.enqueue_at_swap(ScreenUpdateAction{ events_context.vi.regs });
+        // Its registers set by name: a port may give the action fields of its own.
+        ScreenUpdateAction screen_update{};
+        screen_update.regs = events_context.vi.regs;
+        events_context.action_queue.enqueue_at_swap(screen_update);
     }
 #endif
 }
