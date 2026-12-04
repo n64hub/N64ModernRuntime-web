@@ -74,6 +74,26 @@ struct ActionQueue : moodycamel::BlockingConcurrentQueue<Action> {
         std::lock_guard lock{ mutex };
         return BlockingConcurrentQueue::enqueue(token, std::move(action));
     }
+
+    // set_present_at_swap: a swap queues the screen update for the framebuffer it swaps in (enqueue_at_swap), and the
+    // VI after it queues none for the same registers. Two updates for one frame a VI apart had RT64 present one of them
+    // in place of the other, and frames went unshown.
+    ultramodern::renderer::ViRegs swap_regs;
+    bool swap_regs_queued = false;
+
+    bool enqueue(ScreenUpdateAction action) {
+        std::lock_guard lock{ mutex };
+        const bool queued_at_swap = swap_regs_queued && (std::memcmp(&swap_regs, &action.regs, sizeof(swap_regs)) == 0);
+        swap_regs_queued = false;
+        return queued_at_swap || BlockingConcurrentQueue::enqueue(token, Action{ action });
+    }
+
+    bool enqueue_at_swap(ScreenUpdateAction action) {
+        std::lock_guard lock{ mutex };
+        swap_regs = action.regs;
+        swap_regs_queued = true;
+        return BlockingConcurrentQueue::enqueue(token, Action{ action });
+    }
 };
 
 static struct {
@@ -84,10 +104,6 @@ static struct {
         ViState states[2];
         ultramodern::renderer::ViRegs regs;
         ultramodern::renderer::ViRegs update_screen_regs;
-        // The registers a swap queued a screen update for (set_present_at_swap), which the VI after it then doesn't
-        // queue again. Under message_mutex.
-        ultramodern::renderer::ViRegs swap_regs;
-        bool swap_regs_queued = false;
 
         ViState* get_next_state() {
             return &states[cur_state ^ 1];
@@ -96,6 +112,9 @@ static struct {
             return &states[cur_state];
         }
         void update_vi() {
+            // Called by a swap on the game's thread too (set_present_at_swap), not only by the VI thread.
+            static std::mutex update_mutex;
+            std::lock_guard update_lock{ update_mutex };
             ViState* next_state = get_next_state();
             const OSViMode* next_mode = next_state->mode;
             if (next_mode == nullptr) {
@@ -467,18 +486,8 @@ void vi_thread_func() {
         // The screen update shows the framebuffer this VI swaps in, queued right behind the workloads that drew it and
         // before the next frame's. Queued before the swap, it showed the one swapped in at the VI before: a VI late, after
         // the next frame's first workloads, where RT64_GAME_FRAME_WORKLOADS ends a game frame at its framebuffer's present.
-        // A framebuffer a swap queued already (set_present_at_swap) isn't queued again by the VI after it: two updates
-        // for one frame a VI apart had RT64 present one of them in place of the other, and frames went unshown.
-        {
-            std::lock_guard lock{ events_context.message_mutex };
-            events_context.vi.update_vi();
-            const bool queued_at_swap = events_context.vi.swap_regs_queued &&
-                (std::memcmp(&events_context.vi.swap_regs, &events_context.vi.regs, sizeof(events_context.vi.regs)) == 0);
-            events_context.vi.swap_regs_queued = false;
-            if (!queued_at_swap) {
-                events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
-            }
-        }
+        events_context.vi.update_vi();
+        events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
 #else
         // Queue a screen update for the graphics thread with the current VI register state.
         // Doing this before the VI update is equivalent to updating the screen after the previous frame's scanout finished.
@@ -757,9 +766,7 @@ extern "C" void osViSwapBuffer(RDRAM_ARG PTR(void) frameBufPtr) {
     if (present_at_swap.load(std::memory_order_relaxed) && ultramodern::is_game_started() &&
         (events_context.vi.get_next_state()->mode != nullptr)) {
         events_context.vi.update_vi();
-        events_context.vi.swap_regs = events_context.vi.regs;
-        events_context.vi.swap_regs_queued = true;
-        events_context.action_queue.enqueue(ScreenUpdateAction{ events_context.vi.regs });
+        events_context.action_queue.enqueue_at_swap(ScreenUpdateAction{ events_context.vi.regs });
     }
 #endif
 }
