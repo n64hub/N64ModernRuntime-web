@@ -469,10 +469,12 @@ void Config::derive_all_config_option_dependencies() {
 }
 
 ConfigValueVariant Config::parse_config_option_json_value(const nlohmann::json& json_value, const ConfigOption &option) {
+#ifdef __EMSCRIPTEN__
     // An option the file leaves out is at its default (get_storage_json), which an option's own parser isn't given.
     if (json_value.is_null()) {
         return get_option_default_value(option.id);
     }
+#endif
     if (json_parse_option_map.contains(option.id)) {
         return json_parse_option_map[option.id](json_value);
     }
@@ -546,7 +548,11 @@ bool Config::load_config(std::function<bool(nlohmann::json &)> validate_callback
     for (const auto& option : schema.options) {
         auto json_value = (*json_config_root)[option.id];
 
-        auto value = parse_config_option_json_value(json_value, option);
+        // An option the file leaves out is at its default (get_storage_json), which an option's own parser isn't given
+        // (the Graphics tab's downsampling parser reads a number and would throw). Here, not in
+        // parse_config_option_json_value, whose lines recomps' own patches change.
+        auto value = json_value.is_null() ? get_option_default_value(option.id)
+                                          : parse_config_option_json_value(json_value, option);
         storage.value_map[option.id] = value;
 
         if (requires_confirmation) {
