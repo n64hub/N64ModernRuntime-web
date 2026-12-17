@@ -246,8 +246,37 @@ uint32_t ultramodern::get_speed_multiplier() {
     return speed_multiplier;
 }
 
+// delay_vis()'s VI clock. The VI thread times each VI at get_start() and total_vis VIs and counts them from
+// time_since_start(), so a delay short of a VI is in get_start() (vi_offset_ns) and its whole VIs move total_vis, on the
+// VI thread at the end of a VI (vi_delay_whole_vis()): every VI after it comes that much later, counted as its own.
+// The VI thread's lines that time and count VIs stay as they were, as recomps' own patches change them.
+static std::atomic<int64_t> vi_delay_asked_us{ 0 }; // delay_vis()'s, not yet taken by the VI thread
+static int64_t vi_delay_us = 0; // all taken (VI thread)
+static int64_t vi_delay_vis = 0; // its whole VIs, moved into total_vis (VI thread)
+static std::atomic<int64_t> vi_offset_ns{ 0 }; // the rest, in get_start(): 0 up to a VI
+
+void ultramodern::delay_vis(std::chrono::microseconds by) {
+    vi_delay_asked_us.fetch_add(by.count(), std::memory_order_relaxed);
+}
+
+int64_t ultramodern::vi_delay_whole_vis() {
+    const int64_t asked = vi_delay_asked_us.exchange(0, std::memory_order_relaxed);
+    if (asked == 0) {
+        return 0;
+    }
+    vi_delay_us += asked;
+    const int64_t vis_per_second = 60 * ultramodern::get_speed_multiplier();
+    // Whole VIs, rounded down: a delay that goes back (negative) is a VI fewer and the rest from there.
+    const int64_t scaled = vi_delay_us * vis_per_second;
+    const int64_t vis = scaled / 1000000 - ((scaled % 1000000) < 0 ? 1 : 0);
+    const int64_t moved = vis - vi_delay_vis;
+    vi_delay_vis = vis;
+    vi_offset_ns.store(vi_delay_us * 1000 - (vis * 1000000000) / vis_per_second, std::memory_order_relaxed);
+    return moved;
+}
+
 std::chrono::high_resolution_clock::time_point ultramodern::get_start() {
-    return start_time;
+    return start_time + std::chrono::nanoseconds(vi_offset_ns.load(std::memory_order_relaxed));
 }
 
 std::chrono::high_resolution_clock::duration ultramodern::time_since_start() {
