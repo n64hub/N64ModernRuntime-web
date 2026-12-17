@@ -265,7 +265,8 @@ int64_t ultramodern::vi_delay_whole_vis() {
         return 0;
     }
     vi_delay_us += asked;
-    const int64_t vis_per_second = 60 * ultramodern::get_speed_multiplier();
+    // 60, not 60 * get_speed_multiplier(): a port whose runtime has no speed multiplier (Rogue Squadron's) builds this too.
+    constexpr int64_t vis_per_second = 60;
     // Whole VIs, rounded down: a delay that goes back (negative) is a VI fewer and the rest from there.
     const int64_t scaled = vi_delay_us * vis_per_second;
     const int64_t vis = scaled / 1000000 - ((scaled % 1000000) < 0 ? 1 : 0);
