@@ -246,23 +246,29 @@ uint32_t ultramodern::get_speed_multiplier() {
     return speed_multiplier;
 }
 
-// delay_vis()'s VI clock. The VI thread times each VI at get_start() and total_vis VIs and counts them from
-// time_since_start(), so a delay short of a VI is in get_start() (vi_offset_ns) and its whole VIs move total_vis, on the
-// VI thread at the end of a VI (vi_delay_whole_vis()): every VI after it comes that much later, counted as its own.
+// delay_vis()'s VI clock. The VI thread times each VI at get_start() and total_vis VIs, so a delay short of a VI is in
+// get_start() (vi_offset_ns) and its whole VIs move total_vis, on the VI thread at the end of a VI (vi_delay_count()):
+// every VI after it comes that much later, counted as its own. The VI thread counts a VI from time_since_start(), which
+// the part short of a VI does not move, so vi_delay_count() counts it again on the moved clock: counted from the start,
+// a VI that woke a little late, past where the start's count turns, was one too many and the next came a whole VI late.
 // The VI thread's lines that time and count VIs stay as they were, as recomps' own patches change them.
 static std::atomic<int64_t> vi_delay_asked_us{ 0 }; // delay_vis()'s, not yet taken by the VI thread
 static int64_t vi_delay_us = 0; // all taken (VI thread)
 static int64_t vi_delay_vis = 0; // its whole VIs, moved into total_vis (VI thread)
 static std::atomic<int64_t> vi_offset_ns{ 0 }; // the rest, in get_start(): 0 up to a VI
+static bool vi_delayed = false; // delay_vis() has been called (VI thread)
+static uint64_t vi_last_count = 0; // vi_delay_count()'s last (VI thread)
 
 void ultramodern::delay_vis(std::chrono::microseconds by) {
     vi_delay_asked_us.fetch_add(by.count(), std::memory_order_relaxed);
 }
 
-int64_t ultramodern::vi_delay_whole_vis() {
+uint64_t ultramodern::vi_delay_count(uint64_t counted) {
     const int64_t asked = vi_delay_asked_us.exchange(0, std::memory_order_relaxed);
-    if (asked == 0) {
-        return 0;
+    vi_delayed = vi_delayed || asked != 0;
+    if (!vi_delayed) {
+        vi_last_count = counted;
+        return counted;
     }
     vi_delay_us += asked;
     // 60, not 60 * get_speed_multiplier(): a port whose runtime has no speed multiplier (Rogue Squadron's) builds this too.
@@ -272,8 +278,18 @@ int64_t ultramodern::vi_delay_whole_vis() {
     const int64_t vis = scaled / 1000000 - ((scaled % 1000000) < 0 ? 1 : 0);
     const int64_t moved = vis - vi_delay_vis;
     vi_delay_vis = vis;
-    vi_offset_ns.store(vi_delay_us * 1000 - (vis * 1000000000) / vis_per_second, std::memory_order_relaxed);
-    return moved;
+    const int64_t offset_ns = vi_delay_us * 1000 - (vis * 1000000000) / vis_per_second;
+    vi_offset_ns.store(offset_ns, std::memory_order_relaxed);
+    // This VI on the moved clock, its whole VIs in it as in total_vis: no more than the VI thread counted (a VI that ends
+    // late is still this one, as there), and at least one past the last (never the one before it again).
+    const int64_t since_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(ultramodern::time_since_start()).count();
+    const int64_t on_clock = (since_ns - offset_ns) * vis_per_second / 1000000000 + 1;
+    const int64_t most = int64_t(counted) + moved;
+    const int64_t least = int64_t(vi_last_count) + 1 + moved;
+    const int64_t below = on_clock < most ? on_clock : most;
+    const int64_t count = below > least ? below : least;
+    vi_last_count = uint64_t(count);
+    return vi_last_count;
 }
 
 std::chrono::high_resolution_clock::time_point ultramodern::get_start() {

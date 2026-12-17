@@ -521,8 +521,8 @@ void vi_thread_func() {
             events_callbacks.vi_callback();
         }
 
-        // The whole VIs delay_vis() moved the VI clock by since the last VI: the next one's count, and its time, with them.
-        total_vis += ultramodern::vi_delay_whole_vis();
+        // This VI's count on the clock delay_vis() moved: the next one's time, and its count, with it.
+        total_vis = ultramodern::vi_delay_count(total_vis);
     }
 }
 

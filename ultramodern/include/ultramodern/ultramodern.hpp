@@ -186,8 +186,8 @@ namespace ultramodern {
 // the game's frames, move by it. Any thread. For a game kept in step with other copies of itself (netplay), whose copy
 // ahead of the others slows by a little each frame. ULTRAMODERN_DELAY_VIS says a runtime has it.
 void delay_vis(std::chrono::microseconds by);
-// The VI thread's, at the end of each VI: the whole VIs delay_vis() moved the clock by since, for total_vis.
-int64_t vi_delay_whole_vis();
+// The VI thread's, at the end of each VI: total_vis for the VI it counted (counted), on the clock delay_vis() moved.
+uint64_t vi_delay_count(uint64_t counted);
 } // namespace ultramodern
 #define ULTRAMODERN_DELAY_VIS 1
 
