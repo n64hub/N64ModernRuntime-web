@@ -8,6 +8,7 @@
 #include <mutex>
 #include <queue>
 #include <cstring>
+#include <algorithm>
 
 #include "blockingconcurrentqueue.h"
 
@@ -223,6 +224,16 @@ extern "C" void osViSetEvent(RDRAM_ARG PTR(OSMesgQueue) mq_, OSMesg msg, u32 ret
 
 uint64_t total_vis = 0;
 
+// How far delay_vis() has moved the VI clock, in microseconds: every VI comes this much later than its time from the
+// start. A game kept in step with other copies of itself (netplay) moves it: a copy whose clock runs ahead of the
+// others' slows by a little each frame instead of stopping to wait for them. 0, every VI on its time, unless something
+// calls delay_vis().
+std::atomic<int64_t> vi_delay_us = 0;
+
+void ultramodern::delay_vis(std::chrono::microseconds by) {
+    vi_delay_us.fetch_add(by.count(), std::memory_order_relaxed);
+}
+
 
 extern std::atomic_bool exited;
 
@@ -430,6 +441,9 @@ void vi_thread_func() {
     while (!exited) {
         // Determine the next VI time (more accurate than adding 16ms each VI interrupt)
         auto next = ultramodern::get_start() + (total_vis * 1000000us) / (60 * ultramodern::get_speed_multiplier());
+        // The clock delay_vis() moved, read once, so this VI's wait and its count below go by the same clock.
+        const auto vi_delay = std::chrono::microseconds(vi_delay_us.load(std::memory_order_relaxed));
+        next += vi_delay;
         //if (next > std::chrono::high_resolution_clock::now()) {
         //    printf("Sleeping for %" PRIu64 " us to get from %" PRIu64 " us to %" PRIu64 " us \n",
         //        (next - std::chrono::high_resolution_clock::now()) / 1us,
@@ -458,7 +472,7 @@ void vi_thread_func() {
         }
 #endif
         ultramodern::sleep_until(next);
-        auto time_now = ultramodern::time_since_start();
+        auto time_now = ultramodern::time_since_start() - vi_delay;
         // Calculate how many VIs have passed
         uint64_t new_total_vis = (time_now * (60 * ultramodern::get_speed_multiplier()) / 1000ms) + 1;
 #if defined(__EMSCRIPTEN_PTHREADS__)
@@ -468,6 +482,10 @@ void vi_thread_func() {
             new_total_vis = std::max(new_total_vis, total_vis + 1);
         }
 #endif
+        // A clock moved later while this VI waited for its time would count it as the one before it again.
+        if (vi_delay_us.load(std::memory_order_relaxed) != vi_delay.count()) {
+            new_total_vis = std::max(new_total_vis, total_vis + 1);
+        }
         if (new_total_vis > total_vis + 1) {
             //printf("Skipped % " PRId64 " frames in VI interupt thread!\n", new_total_vis - total_vis - 1);
         }

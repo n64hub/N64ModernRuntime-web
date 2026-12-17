@@ -110,6 +110,11 @@ std::chrono::high_resolution_clock::duration time_since_start();
 void measure_input_latency();
 void sleep_milliseconds(uint32_t millis);
 void sleep_until(const std::chrono::high_resolution_clock::time_point& time_point);
+// Every VI from the next one on comes this much later (earlier, if negative) than it would have: the VI clock, and so
+// the game's frames, move by it. Any thread. For a game kept in step with other copies of itself (netplay), whose copy
+// ahead of the others slows by a little each frame. ULTRAMODERN_DELAY_VIS says a runtime has it.
+void delay_vis(std::chrono::microseconds by);
+#define ULTRAMODERN_DELAY_VIS 1
 
 // Graphics
 uint32_t get_target_framerate(uint32_t original);
