@@ -7,17 +7,10 @@
 #include "recomp.h"
 #include "rsp.hpp"
 #include <ultramodern/ultramodern.hpp>
+#include <ultramodern/save.hpp>
 
 namespace recomp {
-    enum class SaveType {
-        None,
-        Eep4k,
-        Eep16k,
-        Sram,
-        Flashram,
-        AllowAll, // Allows all save types to work and reports eeprom size as 16kbit.
-    };
-
+    using SaveType = ultramodern::SaveType;
     struct GameEntry {
         uint64_t rom_hash;
         std::string internal_name;
@@ -30,14 +23,6 @@ namespace recomp {
         // Only needed for mod function hooking support, not needed if `has_compressed_code` is false.
         std::vector<uint8_t> (*decompression_routine)(std::span<const uint8_t> compressed_rom) = nullptr;
         bool has_compressed_code = false;
-        // A bit for each port holding a file-backed Controller Pak (librecomp/src/pak.cpp), bit 0 for controller 1.
-        // None by default: a port without its bit answers that no pak is plugged in.
-        uint8_t controller_pak_ports = 0;
-        // For a game whose own settings choose what a port's slot holds. Called each time the game initializes the pak
-        // in a port of controller_pak_ports, it returns the pak's banks, 1 to 62 (libultra's PFS_MAX_BANKS; a pak of
-        // another size has its files moved to one of that size, if they fit), or 0 for a Rumble Pak in the slot in
-        // place of the Controller Pak, which osPfsInitPak fails with PFS_ERR_DEVICE as libultra's does. Null: one bank.
-        int (*controller_pak_banks)(int port) = nullptr;
 
         gpr entrypoint_address;
         void (*entrypoint)(uint8_t* rdram, recomp_context* context) = nullptr;
@@ -104,10 +89,6 @@ namespace recomp {
     void do_rom_read(uint8_t* rdram, gpr ram_address, uint32_t physical_addr, size_t num_bytes);
     void do_rom_pio(uint8_t* rdram, gpr ram_address, uint32_t physical_addr);
     const Version& get_project_version();
-    // The running game's GameEntry::controller_pak_ports, 0 before a game starts.
-    uint8_t get_controller_pak_ports();
-    // The running game's GameEntry::controller_pak_banks for a port, 1 when it has none.
-    int get_controller_pak_banks(int port);
 
     /// Specify the input configuration to the recomp runtime.
     /// 
@@ -138,7 +119,6 @@ namespace recomp {
     /// 
     void start(const Configuration& cfg);
 
-    SaveType get_save_type();
     bool eeprom_allowed();
     bool sram_allowed();
     bool flashram_allowed();
