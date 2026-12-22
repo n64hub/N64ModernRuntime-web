@@ -164,7 +164,11 @@ void wait_for_resumed(RDRAM_ARG UltraThreadContext* thread_context) {
     // If this thread's context was replaced by another thread or deleted, destroy it again from its own context.
     // This will trigger thread cleanup instead.
     if (TO_PTR(OSThread, ultramodern::this_thread())->context != thread_context) {
-        osDestroyThread(PASS_RDRAM NULLPTR);
+        // What osDestroyThread does for the calling thread, thrown here: built with /EHsc (CMake's default for MSVC
+        // and clang-cl), a call to an extern "C" function is taken never to throw, so the compiler dropped the catch
+        // around _thread_func's first wait, which calls nothing else that throws. A thread destroyed or replaced before
+        // it was started then threw past it, and the program ended in std::terminate (0xC0000409).
+        throw ultramodern::thread_terminated{};
     }
 }
 
