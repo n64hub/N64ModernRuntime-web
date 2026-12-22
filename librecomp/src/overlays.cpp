@@ -293,6 +293,25 @@ void recomp::overlays::init_overlays() {
     load_patch_functions();
 }
 
+static struct {
+    std::vector<LoadedSection> loaded_sections;
+    std::unordered_map<int32_t, recomp_func_t*> func_map;
+    std::vector<int32_t> section_addresses;
+} kept_overlays;
+
+void recomp::overlays::keep_loaded_overlays() {
+    kept_overlays.loaded_sections = loaded_sections;
+    kept_overlays.func_map = func_map;
+    kept_overlays.section_addresses.assign(section_addresses, section_addresses + sections_info.total_num_sections);
+}
+
+void recomp::overlays::restore_loaded_overlays() {
+    loaded_sections = kept_overlays.loaded_sections;
+    func_map = kept_overlays.func_map;
+    // In place: the recompiled code reads it by its address.
+    std::copy(kept_overlays.section_addresses.begin(), kept_overlays.section_addresses.end(), section_addresses);
+}
+
 // Finds a function given a section's index and the function's offset into the section.
 bool recomp::overlays::get_func_entry_by_section_index_function_offset(uint16_t code_section_index, uint32_t function_offset, FuncEntry& func_out) {
     if (code_section_index >= sections_info.num_code_sections) {

@@ -70,7 +70,12 @@ struct RemoveTimerAction {
     PTR(OSTimer) timer;
 };
 
-using Action = std::variant<AddTimerAction, RemoveTimerAction>;
+// Every timer, for a game that restarts (clear_timers).
+struct ClearTimersAction {
+    moodycamel::LightweightSemaphore* done;
+};
+
+using Action = std::variant<AddTimerAction, RemoveTimerAction, ClearTimersAction>;
 
 struct {
     std::thread thread;
@@ -138,6 +143,11 @@ public:
         }
     }
 
+    void clear() {
+        timers.clear();
+        keys.clear();
+    }
+
 private:
     // An entry reads as its timer, as a std::set<PTR(OSTimer)>'s does.
     struct Entry {
@@ -191,6 +201,14 @@ void timer_thread(RDRAM_ARG1) {
             active_timers.insert(add_action->timer);
         } else if (const auto* remove_action = std::get_if<RemoveTimerAction>(&action)) {
             active_timers.erase(remove_action->timer);
+        } else if (const auto* clear_action = std::get_if<ClearTimersAction>(&action)) {
+            // The queue keeps no order between the threads that queue into it, so an action the game queued before this
+            // one may still be in it. No game thread is left to queue another.
+            Action before;
+            while (timer_context.action_queue.try_dequeue(before)) {
+            }
+            active_timers.clear();
+            clear_action->done->signal();
         }
     };
 
@@ -235,6 +253,13 @@ void timer_thread(RDRAM_ARG1) {
             }
         }
     }
+}
+
+void ultramodern::clear_timers() {
+    moodycamel::LightweightSemaphore done;
+    timer_context.action_queue.enqueue(ClearTimersAction{ &done });
+    done.wait();
+    ostime_offset = 0;
 }
 
 void ultramodern::init_timers(RDRAM_ARG1) {

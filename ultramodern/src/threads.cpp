@@ -1,7 +1,11 @@
+#include <algorithm>
+#include <condition_variable>
 #include <cstdio>
+#include <mutex>
 #include <thread>
 #include <cassert>
 #include <string>
+#include <vector>
 
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
@@ -159,8 +163,33 @@ void ultramodern::set_native_thread_name(const std::string& name) {
 void ultramodern::set_native_thread_priority(ThreadPriority pri) {}
 #endif
 
+// The game threads that have a host thread, from osCreateThread until it ends: a restart ends each (end_game_threads).
+static std::mutex live_threads_mutex;
+static std::condition_variable live_threads_changed;
+static std::vector<UltraThreadContext*> live_threads;
+
+void ultramodern::end_game_threads() {
+    std::lock_guard lock{ live_threads_mutex };
+    // One game thread runs at a time, this one, so every other waits on its semaphore and wakes in wait_for_resumed.
+    for (UltraThreadContext* context : live_threads) {
+        context->ended = true;
+    }
+    for (UltraThreadContext* context : live_threads) {
+        context->running.signal();
+    }
+}
+
+void ultramodern::wait_for_game_threads_ended() {
+    std::unique_lock lock{ live_threads_mutex };
+    live_threads_changed.wait(lock, []() { return live_threads.empty(); });
+}
+
 void wait_for_resumed(RDRAM_ARG UltraThreadContext* thread_context) {
     thread_context->running.wait();
+    // The game restarts: end here, before anything of its RDRAM is read, which the restart is about to write over.
+    if (thread_context->ended) {
+        throw ultramodern::thread_terminated{};
+    }
     // If this thread's context was replaced by another thread or deleted, destroy it again from its own context.
     // This will trigger thread cleanup instead.
     if (TO_PTR(OSThread, ultramodern::this_thread())->context != thread_context) {
@@ -221,7 +250,7 @@ static void _thread_func(RDRAM_ARG PTR(OSThread) self_, PTR(thread_func_t) entry
     }
 
     // Make sure the thread wasn't replaced or destroyed before it was started.
-    if (self->context == thread_context) {
+    if (!thread_context->ended && self->context == thread_context) {
         debug_printf("[Thread] Thread started: %d\n", self->id);
         try {
             // Run the thread's function with the provided argument.
@@ -234,10 +263,16 @@ static void _thread_func(RDRAM_ARG PTR(OSThread) self_, PTR(thread_func_t) entry
     }
 
     // Check if the thread hasn't been destroyed or replaced. If so, then the thread terminated or destroyed itself,
-    // so mark this thread as destroyed and run the next queued thread.
-    if (self->context == thread_context) {
+    // so mark this thread as destroyed and run the next queued thread. A restart ends every thread, and runs none.
+    if (!thread_context->ended && self->context == thread_context) {
         self->context = nullptr;
         run_next_thread(PASS_RDRAM1);
+    }
+
+    {
+        std::lock_guard lock{ live_threads_mutex };
+        std::erase(live_threads, thread_context);
+        live_threads_changed.notify_all();
     }
 
     // Dispose of this thread now that it's completed or terminated.
@@ -295,6 +330,10 @@ extern "C" void osCreateThread(RDRAM_ARG PTR(OSThread) t_, OSId id, PTR(thread_f
     // Pass the context as an argument to the thread function to ensure that it can't get cleared before the thread captures its value.
     UltraThreadContext* context = new UltraThreadContext{};
     t->context = context;
+    {
+        std::lock_guard lock{ live_threads_mutex };
+        live_threads.push_back(context);
+    }
     context->host_thread = std::thread{_thread_func, PASS_RDRAM t_, entrypoint, arg, t->context};
 
     // Wait until the thread is initialized to indicate that it's ready to be started.

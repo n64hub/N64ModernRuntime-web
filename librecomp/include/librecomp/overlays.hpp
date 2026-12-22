@@ -32,6 +32,9 @@ namespace recomp {
         void read_patch_data(uint8_t* rdram, gpr patch_data_address);
 
         void init_overlays();
+        // Which overlays and functions are loaded where: kept as a game starts, and put back for its restart.
+        void keep_loaded_overlays();
+        void restore_loaded_overlays();
         const std::unordered_map<uint32_t, uint16_t>& get_vrom_to_section_map();
         uint32_t get_section_ram_addr(uint16_t code_section_index);
         std::span<const RelocEntry> get_section_relocs(uint16_t code_section_index);

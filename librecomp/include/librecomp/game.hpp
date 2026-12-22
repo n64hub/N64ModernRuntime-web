@@ -3,6 +3,7 @@
 
 #include <vector>
 #include <filesystem>
+#include <functional>
 
 #include "recomp.h"
 #include "rsp.hpp"
@@ -124,8 +125,24 @@ namespace recomp {
     bool flashram_allowed();
 
     void start_game(const std::u8string& game_id, const std::string& game_mode_id);
+
+    /// Starts the running game again from its boot, in the same window and with the same mods, as a console's reset does:
+    /// its threads end, its RDRAM and overlays are what they were as it first started, and its entrypoint runs. What the
+    /// save holds is kept, as a cartridge keeps it. Host state that recompiled code, patches or the program keep of the
+    /// game (statics) isn't the runtime's: `before_boot` puts back what must be, called on the thread that restarts the
+    /// game, after the last game thread has ended and before the entrypoint runs.
+    ///
+    /// Called from a game thread, it doesn't return: the thread ends by `ultramodern::thread_terminated`, which whatever
+    /// catches it on the way must throw on.
+    ///
+    /// Only for a program that called `allow_restarts` before its game started, which keeps the boot's RDRAM (what isn't
+    /// zero of it, 1-2 MB) for it; `false` if it didn't, with nothing done. RDRAM opened by `make_kuseg_accessible` isn't
+    /// kept. LIBRECOMP_RESTART_GAME says a runtime has these.
+    bool restart_game(uint8_t* rdram, std::function<void()> before_boot);
+    void allow_restarts();
     std::u8string current_game_id();
     std::string current_mod_game_id();
 }
+#define LIBRECOMP_RESTART_GAME 1
 
 #endif
