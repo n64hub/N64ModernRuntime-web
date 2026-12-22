@@ -114,6 +114,15 @@ bool QueuedMessage::send_blocked_messages(RDRAM_ARG1) {
 }
 #endif
 
+void ultramodern::clear_external_messages() {
+    QueuedMessage message;
+    while (external_messages.try_dequeue(message)) {
+    }
+#if ULTRAMODERN_HOLD_BLOCKED_MESSAGES
+    QueuedMessage::blocked_messages.clear();
+#endif
+}
+
 extern "C" void osCreateMesgQueue(RDRAM_ARG PTR(OSMesgQueue) mq_, PTR(OSMesg) msg, s32 count) {
     OSMesgQueue *mq = TO_PTR(OSMesgQueue, mq_);
     mq->blocked_on_recv = NULLPTR;

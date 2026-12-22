@@ -1,6 +1,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <memory>
 #include <cmath>
 #include <unordered_map>
@@ -783,6 +784,94 @@ void recomp::mods::set_mod_index(const std::string &mod_game_id, const std::stri
     return mod_context->set_mod_index(mod_game_id, mod_id, index);
 }
 
+// The game as it was when its entrypoint first ran, for restart_game: only what isn't zero of its RDRAM, a page at a time.
+constexpr size_t boot_page_size = 4096;
+static struct {
+    std::atomic_bool wanted = false;
+    bool kept = false;
+    const recomp::GameEntry* game = nullptr;
+    // The RDRAM kept is from its start to the recomp heap: the game's, the PI handles, the patches and the mods.
+    size_t size = 0;
+    uint32_t heap_address = 0;
+    std::vector<size_t> page_offsets;
+    std::vector<uint8_t> pages;
+    recomp_context context{};
+    // The thread the last restart runs on, joined by the next one or as the program ends.
+    std::mutex thread_mutex;
+    std::thread thread;
+} boot_state;
+
+void recomp::allow_restarts() {
+    boot_state.wanted = true;
+}
+
+static void keep_boot_state(uint8_t* rdram, const recomp_context& context, const recomp::GameEntry& game, uint32_t heap_address) {
+    static const uint8_t zeros[boot_page_size] = {};
+
+    boot_state.game = &game;
+    boot_state.context = context;
+    boot_state.heap_address = heap_address;
+    boot_state.size = (heap_address - 0x80000000U + boot_page_size - 1) & ~(boot_page_size - 1);
+    boot_state.page_offsets.clear();
+    boot_state.pages.clear();
+    for (size_t offset = 0; offset < boot_state.size; offset += boot_page_size) {
+        if (std::memcmp(rdram + offset, zeros, boot_page_size) != 0) {
+            boot_state.page_offsets.push_back(offset);
+            boot_state.pages.insert(boot_state.pages.end(), rdram + offset, rdram + offset + boot_page_size);
+        }
+    }
+    recomp::overlays::keep_loaded_overlays();
+    boot_state.kept = true;
+}
+
+static void restart_thread_func(uint8_t* rdram, std::function<void()> before_boot) {
+    ultramodern::set_native_thread_name("Game Start Thread");
+    ultramodern::wait_for_game_threads_ended();
+    if (!ultramodern::reset_game_state()) {
+        // The program quits.
+        return;
+    }
+    if (before_boot) {
+        before_boot();
+    }
+
+    std::memset(rdram, 0, boot_state.size);
+    for (size_t i = 0; i < boot_state.page_offsets.size(); i++) {
+        std::memcpy(rdram + boot_state.page_offsets[i], &boot_state.pages[i * boot_page_size], boot_page_size);
+    }
+    recomp::overlays::restore_loaded_overlays();
+    recomp::init_heap(rdram, boot_state.heap_address);
+
+    recomp_context context = boot_state.context;
+    context.f_odd = context.mips3_float_mode ? &context.f1.u32l : &context.f0.u32h;
+
+    ultramodern::set_entrypoint_thread();
+    try {
+        boot_state.game->entrypoint(rdram, &context);
+    } catch (ultramodern::thread_terminated& terminated) {
+    }
+}
+
+bool recomp::restart_game(uint8_t* rdram, std::function<void()> before_boot) {
+    assert(ultramodern::is_game_thread() && "A game is restarted from one of its own threads.");
+    if (!boot_state.kept) {
+        return false;
+    }
+
+    // Before the restart's thread starts, which waits for the threads marked here. This one is among them, and ends as it
+    // throws.
+    ultramodern::end_game_threads();
+    {
+        std::lock_guard lock{ boot_state.thread_mutex };
+        if (boot_state.thread.joinable()) {
+            // The last restart's, whose entrypoint returned long ago: it started the threads that got here.
+            boot_state.thread.join();
+        }
+        boot_state.thread = std::thread{ restart_thread_func, rdram, std::move(before_boot) };
+    }
+    throw ultramodern::thread_terminated{};
+}
+
 bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
     game_status.wait(GameStatus::None);
 
@@ -841,6 +930,10 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
                         game_status.store(GameStatus::None);
                         return false;
                     }
+                }
+
+                if (boot_state.wanted) {
+                    keep_boot_state(rdram, *context, game_entry, recomp::mod_rdram_start + mod_ram_used);
                 }
 
                 recomp::init_heap(rdram, recomp::mod_rdram_start + mod_ram_used);
@@ -1098,6 +1191,12 @@ void recomp::start(const recomp::Configuration& cfg) {
     graphics_shutdown_ready.signal();
 
     game_thread.join();
+    {
+        std::lock_guard lock{ boot_state.thread_mutex };
+        if (boot_state.thread.joinable()) {
+            boot_state.thread.join();
+        }
+    }
     ultramodern::join_event_threads();
     ultramodern::join_thread_cleaner_thread();
     ultramodern::join_saving_thread();

@@ -2,6 +2,7 @@
 #define __ultramodern_HPP__
 
 #include <thread>
+#include <atomic>
 #include "ultramodern/displaylists.hpp"
 #include <cassert>
 #include <stdexcept>
@@ -26,6 +27,9 @@ struct UltraThreadContext {
     std::thread host_thread;
     moodycamel::LightweightSemaphore running;
     moodycamel::LightweightSemaphore initialized;
+    // Set for every game thread as the game restarts (end_game_threads): wherever it waits, it ends there, and runs no
+    // other thread as it does.
+    std::atomic_bool ended = false;
 };
 
 namespace ultramodern {
@@ -190,6 +194,25 @@ void delay_vis(std::chrono::microseconds by);
 uint64_t vi_delay_count(uint64_t counted);
 } // namespace ultramodern
 #define ULTRAMODERN_DELAY_VIS 1
+
+namespace ultramodern {
+// A game's restart (recomp::restart_game), in the order it calls them.
+// Ends every game thread, called on the one that runs: the others wait to be resumed, and end from there. The caller
+// ends as it throws thread_terminated, which it must do next.
+void end_game_threads();
+// Waits, on another thread, until all of them have ended.
+void wait_for_game_threads_ended();
+// Puts what the runtime holds for the game back as it was before the game started, after its last thread has ended: its
+// timers, its events' message queues, the messages on their way, its VI mode, osSetTime's clock. The RSP tasks and display
+// lists it had queued are done first, since they read its RDRAM. False if the program quits meanwhile.
+bool reset_game_state();
+
+// Its parts, each in the file that holds what it resets.
+void clear_timers();
+bool reset_events();
+void clear_external_messages();
+void clear_running_queue();
+} // namespace ultramodern
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))
 

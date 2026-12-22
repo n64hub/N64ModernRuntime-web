@@ -5,6 +5,7 @@
 #include <variant>
 #include <unordered_map>
 #include <utility>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <cstring>
@@ -43,7 +44,12 @@ struct PrepareForGameAction {
     moodycamel::LightweightSemaphore* done;
 };
 
-using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction, DummyWorkloadAction, PrepareForGameAction>;
+// Signals once the graphics thread has done every action queued before it (reset_events).
+struct FenceAction {
+    std::shared_ptr<moodycamel::LightweightSemaphore> done;
+};
+
+using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction, DummyWorkloadAction, PrepareForGameAction, FenceAction>;
 
 struct ViState {
     const OSViMode* mode = nullptr;
@@ -111,9 +117,11 @@ static struct {
         ViState* get_cur_state() {
             return &states[cur_state];
         }
+        // update_vi is called by a swap on the game's thread too (set_present_at_swap), not only by the VI thread, and a
+        // restart writes both states (reset_events).
+        std::mutex update_mutex;
+
         void update_vi() {
-            // Called by a swap on the game's thread too (set_present_at_swap), not only by the VI thread.
-            static std::mutex update_mutex;
             std::lock_guard update_lock{ update_mutex };
             ViState* next_state = get_next_state();
             const OSViMode* next_mode = next_state->mode;
@@ -184,6 +192,8 @@ static struct {
     uint8_t* rdram;
     ActionQueue action_queue{};
     moodycamel::BlockingConcurrentQueue<OSTask*> sp_task_queue{};
+    // The tasks in it and the one that runs.
+    std::atomic<uint32_t> sp_tasks_left{ 0 };
     moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
 } events_context{};
 
@@ -573,6 +583,7 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
 
         // Tell the game that the RSP has completed
         sp_complete();
+        events_context.sp_tasks_left--;
     }
 }
 
@@ -694,6 +705,9 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                 renderer_context->prepare_for_game();
                 prepare_action->done->signal();
             }
+            else if (const auto* fence_action = std::get_if<FenceAction>(&action)) {
+                fence_action->done->signal();
+            }
         }
     }
 
@@ -751,6 +765,52 @@ void set_dummy_vi(bool odd) {
     if (odd) {
         next_state->framebuffer += 0x25800;
     }
+}
+
+bool ultramodern::reset_events() {
+    using namespace std::chrono_literals;
+
+    // The game's last RSP tasks and display lists, which read its RDRAM. A program that quits stops the graphics thread,
+    // so the fence is the thread's to signal after this has given up on it.
+    auto lists_done = std::make_shared<moodycamel::LightweightSemaphore>();
+    events_context.action_queue.enqueue(FenceAction{ lists_done });
+    while (!lists_done->wait(10000)) {
+        if (exited) {
+            return false;
+        }
+    }
+    while (events_context.sp_tasks_left != 0) {
+        if (exited) {
+            return false;
+        }
+        std::this_thread::sleep_for(1ms);
+    }
+
+    std::lock_guard lock{ events_context.message_mutex };
+    events_context.sp.mq = NULLPTR;
+    events_context.dp.mq = NULLPTR;
+    events_context.ai.mq = NULLPTR;
+    events_context.si.mq = NULLPTR;
+
+    // The dummy mode and framebuffer, as the VI thread shows them before a game starts (set_dummy_vi).
+    std::lock_guard vi_lock{ events_context.vi.update_mutex };
+    for (int i = 0; i < 2; i++) {
+        *events_context.vi.get_next_state() = ViState{};
+        set_dummy_vi(false);
+        events_context.vi.cur_state ^= 1;
+    }
+    return true;
+}
+
+bool ultramodern::reset_game_state() {
+    clear_timers();
+    if (!reset_events()) {
+        return false;
+    }
+    // Last: the threads above sent some of these.
+    clear_external_messages();
+    clear_running_queue();
+    return true;
 }
 
 static std::atomic<bool> present_at_swap{ false };
@@ -884,6 +944,7 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
     }
     // Set all other tasks as the RSP task
     else {
+        events_context.sp_tasks_left++;
         events_context.sp_task_queue.enqueue(task);
     }
 }
