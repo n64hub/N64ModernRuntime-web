@@ -125,7 +125,11 @@ namespace recomp {
     bool flashram_allowed();
 
     void start_game(const std::u8string& game_id, const std::string& game_mode_id);
+    std::u8string current_game_id();
+    std::string current_mod_game_id();
+}
 
+namespace recomp {
     /// Starts the running game again from its boot, in the same window and with the same mods, as a console's reset does:
     /// its threads end, its RDRAM and overlays are what they were as it first started, and its entrypoint runs. What the
     /// save holds is kept, as a cartridge keeps it. Host state that recompiled code, patches or the program keep of the
@@ -140,8 +144,6 @@ namespace recomp {
     /// kept. LIBRECOMP_RESTART_GAME says a runtime has these.
     bool restart_game(uint8_t* rdram, std::function<void()> before_boot);
     void allow_restarts();
-    std::u8string current_game_id();
-    std::string current_mod_game_id();
 }
 #define LIBRECOMP_RESTART_GAME 1
 

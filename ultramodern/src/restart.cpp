@@ -1,0 +1,75 @@
+// A game's restart (librecomp's recomp::restart_game): its threads end, and what the runtime holds for it goes back to what
+// it was before the game started. Here rather than beside what each resets, as recomps' own patches change those files.
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <vector>
+
+#include "ultramodern/ultra64.h"
+#include "ultramodern/ultramodern.hpp"
+
+extern std::atomic_bool exited;
+// threads.cpp's
+extern thread_local bool is_game_thread;
+
+// The turn of every game thread that has a host thread.
+static std::mutex turns_mutex;
+static std::condition_variable turns_changed;
+static std::vector<UltraThreadContext::Turn*> turns;
+
+UltraThreadContext::Turn::Turn() {
+    std::lock_guard lock{ turns_mutex };
+    turns.push_back(this);
+}
+
+UltraThreadContext::Turn::~Turn() {
+    std::lock_guard lock{ turns_mutex };
+    turns.erase(std::remove(turns.begin(), turns.end(), this), turns.end());
+    turns_changed.notify_all();
+}
+
+void UltraThreadContext::Turn::wait() {
+    LightweightSemaphore::wait();
+    if (ended) {
+        throw ultramodern::thread_terminated{};
+    }
+}
+
+void ultramodern::end_game_threads() {
+    std::lock_guard lock{ turns_mutex };
+    // One game thread runs at a time, this one, so every other waits for its turn.
+    for (UltraThreadContext::Turn* turn : turns) {
+        turn->ended = true;
+    }
+    for (UltraThreadContext::Turn* turn : turns) {
+        turn->signal();
+    }
+}
+
+bool ultramodern::wait_for_game_threads_ended() {
+    std::unique_lock lock{ turns_mutex };
+    // The thread that deletes the contexts stops as the program quits.
+    while (!turns_changed.wait_for(lock, std::chrono::milliseconds{ 10 }, []() { return turns.empty(); })) {
+        if (exited) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool ultramodern::reset_game_state() {
+    clear_timers();
+    if (!reset_events()) {
+        return false;
+    }
+    // Last: the threads above sent some of these.
+    clear_external_messages();
+    clear_running_queue();
+    return true;
+}
+
+void ultramodern::set_restart_thread() {
+    ::is_game_thread = true;
+}

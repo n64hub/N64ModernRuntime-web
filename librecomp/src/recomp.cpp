@@ -806,8 +806,7 @@ static void keep_boot_state(uint8_t* rdram, const recomp_context& context, const
 
 static void restart_thread_func(uint8_t* rdram, std::function<void()> before_boot) {
     ultramodern::set_native_thread_name("Game Start Thread");
-    ultramodern::wait_for_game_threads_ended();
-    if (!ultramodern::reset_game_state()) {
+    if (!ultramodern::wait_for_game_threads_ended() || !ultramodern::reset_game_state()) {
         // The program quits.
         return;
     }
@@ -825,7 +824,7 @@ static void restart_thread_func(uint8_t* rdram, std::function<void()> before_boo
     recomp_context context = boot_state.context;
     context.f_odd = context.mips3_float_mode ? &context.f1.u32l : &context.f0.u32h;
 
-    ultramodern::set_entrypoint_thread();
+    ultramodern::set_restart_thread();
     try {
         boot_state.game->entrypoint(rdram, &context);
     } catch (ultramodern::thread_terminated& terminated) {
@@ -1146,14 +1145,14 @@ void recomp::start(const recomp::Configuration& cfg) {
     }
 
     graphics_shutdown_ready.signal();
-
-    game_thread.join();
     {
         std::lock_guard lock{ boot_state.thread_mutex };
         if (boot_state.thread.joinable()) {
             boot_state.thread.join();
         }
     }
+
+    game_thread.join();
     ultramodern::join_event_threads();
     ultramodern::join_thread_cleaner_thread();
     ultramodern::join_saving_thread();
