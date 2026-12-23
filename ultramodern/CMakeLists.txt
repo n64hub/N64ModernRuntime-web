@@ -68,6 +68,9 @@ if (ULTRAMODERN_LOADS_WAIT_FOR_DISPLAY_LISTS OR EMSCRIPTEN)
     target_compile_definitions(ultramodern PRIVATE ULTRAMODERN_LOADS_WAIT_FOR_DISPLAY_LISTS=1)
 endif()
 
+# A game's restart from its boot (librecomp's recomp::restart_game).
+target_sources(ultramodern PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/restart.cpp")
+
 # The VI thread queues a VI's screen update after it swaps in the framebuffer the game gave it, not before
 # (src/events.cpp, vi_thread_func).
 option(ULTRAMODERN_SCREEN_UPDATE_AFTER_VI "A VI's screen update queued after its framebuffer swap (always on with Emscripten)" OFF)

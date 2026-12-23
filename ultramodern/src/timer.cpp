@@ -70,12 +70,7 @@ struct RemoveTimerAction {
     PTR(OSTimer) timer;
 };
 
-// Every timer, for a game that restarts (clear_timers).
-struct ClearTimersAction {
-    moodycamel::LightweightSemaphore* done;
-};
-
-using Action = std::variant<AddTimerAction, RemoveTimerAction, ClearTimersAction>;
+using Action = std::variant<AddTimerAction, RemoveTimerAction>;
 
 struct {
     std::thread thread;
@@ -169,6 +164,11 @@ private:
 };
 #endif
 
+// What a RemoveTimerAction has for its timer to remove them all, for a game that restarts (clear_timers): no OSTimer's
+// address, which is a multiple of 8. Then the semaphore, signaled once the timer thread has.
+constexpr PTR(OSTimer) every_timer = -1;
+static moodycamel::LightweightSemaphore timers_cleared;
+
 void timer_thread(RDRAM_ARG1) {
     ultramodern::set_native_thread_name("Timer Thread");
     ultramodern::set_native_thread_priority(ultramodern::ThreadPriority::VeryHigh);
@@ -200,15 +200,16 @@ void timer_thread(RDRAM_ARG1) {
         if (const auto* add_action = std::get_if<AddTimerAction>(&action)) {
             active_timers.insert(add_action->timer);
         } else if (const auto* remove_action = std::get_if<RemoveTimerAction>(&action)) {
-            active_timers.erase(remove_action->timer);
-        } else if (const auto* clear_action = std::get_if<ClearTimersAction>(&action)) {
-            // The queue keeps no order between the threads that queue into it, so an action the game queued before this
-            // one may still be in it. No game thread is left to queue another.
-            Action before;
-            while (timer_context.action_queue.try_dequeue(before)) {
+            if (remove_action->timer == every_timer) {
+                // The queue keeps no order between the threads that queue into it, so an action
+                // the game queued before this one may still be in it. No game thread is left to queue another.
+                Action before;
+                while (timer_context.action_queue.try_dequeue(before)) {
+                }
+                active_timers.clear();
+                timers_cleared.signal();
             }
-            active_timers.clear();
-            clear_action->done->signal();
+            active_timers.erase(remove_action->timer);
         }
     };
 
@@ -253,13 +254,6 @@ void timer_thread(RDRAM_ARG1) {
             }
         }
     }
-}
-
-void ultramodern::clear_timers() {
-    moodycamel::LightweightSemaphore done;
-    timer_context.action_queue.enqueue(ClearTimersAction{ &done });
-    done.wait();
-    ostime_offset = 0;
 }
 
 void ultramodern::init_timers(RDRAM_ARG1) {
@@ -370,6 +364,12 @@ extern "C" int osStopTimer(RDRAM_ARG PTR(OSTimer) t_) {
 
     // TODO don't blindly return 0 here; requires some response from the timer thread to know what the returned value was
     return 0;
+}
+
+void ultramodern::clear_timers() {
+    timer_context.action_queue.enqueue(RemoveTimerAction{ every_timer });
+    timers_cleared.wait();
+    ostime_offset = 0;
 }
 
 #ifdef _WIN32

@@ -25,11 +25,18 @@
 
 struct UltraThreadContext {
     std::thread host_thread;
-    moodycamel::LightweightSemaphore running;
+    // What the thread waits on for its turn to run. A game's restart (src/restart.cpp) ends the thread through it: it
+    // knows every one there is, from osCreateThread until its host thread has ended and its context is deleted.
+    struct Turn : moodycamel::LightweightSemaphore {
+        Turn();
+        ~Turn();
+        // Throws thread_terminated if the game restarts, before anything of its RDRAM is read, which is about to be
+        // written over.
+        void wait();
+        // Set by a restart (end_game_threads): the thread ends wherever it waits, and runs no other as it does.
+        std::atomic_bool ended = false;
+    } running;
     moodycamel::LightweightSemaphore initialized;
-    // Set for every game thread as the game restarts (end_game_threads): wherever it waits, it ends there, and runs no
-    // other thread as it does.
-    std::atomic_bool ended = false;
 };
 
 namespace ultramodern {
@@ -200,12 +207,14 @@ namespace ultramodern {
 // Ends every game thread, called on the one that runs: the others wait to be resumed, and end from there. The caller
 // ends as it throws thread_terminated, which it must do next.
 void end_game_threads();
-// Waits, on another thread, until all of them have ended.
-void wait_for_game_threads_ended();
+// Waits, on another thread, until all of them have ended. False if the program quits meanwhile.
+bool wait_for_game_threads_ended();
 // Puts what the runtime holds for the game back as it was before the game started, after its last thread has ended: its
 // timers, its events' message queues, the messages on their way, its VI mode, osSetTime's clock. The RSP tasks and display
 // lists it had queued are done first, since they read its RDRAM. False if the program quits meanwhile.
 bool reset_game_state();
+// Makes the calling thread, which runs the entrypoint again, one of the game's (is_game_thread).
+void set_restart_thread();
 
 // Its parts, each in the file that holds what it resets.
 void clear_timers();

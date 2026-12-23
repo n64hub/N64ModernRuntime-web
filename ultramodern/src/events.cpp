@@ -5,7 +5,6 @@
 #include <variant>
 #include <unordered_map>
 #include <utility>
-#include <memory>
 #include <mutex>
 #include <queue>
 #include <cstring>
@@ -44,12 +43,7 @@ struct PrepareForGameAction {
     moodycamel::LightweightSemaphore* done;
 };
 
-// Signals once the graphics thread has done every action queued before it (reset_events).
-struct FenceAction {
-    std::shared_ptr<moodycamel::LightweightSemaphore> done;
-};
-
-using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction, DummyWorkloadAction, PrepareForGameAction, FenceAction>;
+using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction, DummyWorkloadAction, PrepareForGameAction>;
 
 struct ViState {
     const OSViMode* mode = nullptr;
@@ -192,8 +186,10 @@ static struct {
     uint8_t* rdram;
     ActionQueue action_queue{};
     moodycamel::BlockingConcurrentQueue<OSTask*> sp_task_queue{};
-    // The tasks in it and the one that runs.
-    std::atomic<uint32_t> sp_tasks_left{ 0 };
+    // A restart's (reset_events): queued as a task once the game queues no more, and what the two threads signal.
+    OSTask last_sp_task{};
+    moodycamel::LightweightSemaphore sp_tasks_done{};
+    moodycamel::LightweightSemaphore lists_done{};
     moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
 } events_context{};
 
@@ -575,6 +571,14 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
         if (task == nullptr) {
             return;
         }
+        if (task == &events_context.last_sp_task) {
+            // The queue keeps no order between the threads that queue into it, so a task of the game that restarts may
+            // still be in it. It isn't run: nothing is left to hear it.
+            while (events_context.sp_task_queue.try_dequeue(task)) {
+            }
+            events_context.sp_tasks_done.signal();
+            continue;
+        }
 
         if (!ultramodern::rsp::run_task(PASS_RDRAM task)) {
             fprintf(stderr, "Failed to execute task type: %" PRIu32 "\n", task->t.type);
@@ -583,7 +587,6 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
 
         // Tell the game that the RSP has completed
         sp_complete();
-        events_context.sp_tasks_left--;
     }
 }
 
@@ -705,9 +708,6 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                 renderer_context->prepare_for_game();
                 prepare_action->done->signal();
             }
-            else if (const auto* fence_action = std::get_if<FenceAction>(&action)) {
-                fence_action->done->signal();
-            }
         }
     }
 
@@ -768,22 +768,16 @@ void set_dummy_vi(bool odd) {
 }
 
 bool ultramodern::reset_events() {
-    using namespace std::chrono_literals;
-
-    // The game's last RSP tasks and display lists, which read its RDRAM. A program that quits stops the graphics thread,
-    // so the fence is the thread's to signal after this has given up on it.
-    auto lists_done = std::make_shared<moodycamel::LightweightSemaphore>();
-    events_context.action_queue.enqueue(FenceAction{ lists_done });
-    while (!lists_done->wait(10000)) {
-        if (exited) {
-            return false;
+    // The game's last RSP task and display lists, which read its RDRAM. The renderer is readied for the game's start after
+    // them, as for its first (renderer::prepare_for_game, whose wait doesn't end if the program quits).
+    events_context.action_queue.enqueue(PrepareForGameAction{ &events_context.lists_done });
+    events_context.sp_task_queue.enqueue(&events_context.last_sp_task);
+    for (moodycamel::LightweightSemaphore* done : { &events_context.lists_done, &events_context.sp_tasks_done }) {
+        while (!done->wait(10000)) {
+            if (exited) {
+                return false;
+            }
         }
-    }
-    while (events_context.sp_tasks_left != 0) {
-        if (exited) {
-            return false;
-        }
-        std::this_thread::sleep_for(1ms);
     }
 
     std::lock_guard lock{ events_context.message_mutex };
@@ -799,17 +793,6 @@ bool ultramodern::reset_events() {
         set_dummy_vi(false);
         events_context.vi.cur_state ^= 1;
     }
-    return true;
-}
-
-bool ultramodern::reset_game_state() {
-    clear_timers();
-    if (!reset_events()) {
-        return false;
-    }
-    // Last: the threads above sent some of these.
-    clear_external_messages();
-    clear_running_queue();
     return true;
 }
 
@@ -944,7 +927,6 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
     }
     // Set all other tasks as the RSP task
     else {
-        events_context.sp_tasks_left++;
         events_context.sp_task_queue.enqueue(task);
     }
 }
