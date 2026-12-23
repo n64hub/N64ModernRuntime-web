@@ -622,8 +622,7 @@ void ultramodern::quit() {
     GameStatus desired = GameStatus::None;
     game_status.compare_exchange_strong(desired, GameStatus::Quit);
     game_status.notify_all();
-    std::lock_guard<std::mutex> lock(current_game_mutex);
-    current_game.reset();
+    // current_game stays set: a game thread that starts as the program quits still looks its game up (run_thread_function).
 }
 
 void recomp::mods::enable_mod(const std::string& mod_id, bool enabled) {
@@ -1157,17 +1156,6 @@ void recomp::start(const recomp::Configuration& cfg) {
     ultramodern::join_thread_cleaner_thread();
     ultramodern::join_saving_thread();
     
-    // Free rdram.
-    bool free_failed;
-#ifdef _WIN32
-    // VirtualFree returns zero on failure.
-    free_failed = (VirtualFree(rdram, 0, MEM_RELEASE) == 0);
-#else
-    // munmap returns -1 on failure.
-    free_failed = (munmap(rdram, allocation_size) == -1);
-#endif
-
-    if (free_failed) {
-        printf("Failed to free rdram\n");
-    }
+    // rdram stays mapped, and goes with the process: the game's own threads and the timer thread are detached and still
+    // run here, until the process ends, and one that touched it once freed crashed the program as it quit.
 }
