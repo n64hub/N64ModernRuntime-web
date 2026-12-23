@@ -5,10 +5,6 @@
 
 static PTR(OSThread) running_queue_impl = NULLPTR;
 
-void ultramodern::clear_running_queue() {
-    running_queue_impl = NULLPTR;
-}
-
 static PTR(OSThread)* queue_to_ptr(RDRAM_ARG PTR(PTR(OSThread)) queue) {
     if (queue == ultramodern::running_queue) {
         return &running_queue_impl;

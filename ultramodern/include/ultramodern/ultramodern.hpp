@@ -206,7 +206,7 @@ namespace ultramodern {
 // A game's restart (recomp::restart_game), in the order it calls them.
 // Ends every game thread, called on the one that runs: the others wait to be resumed, and end from there. The caller
 // ends as it throws thread_terminated, which it must do next.
-void end_game_threads();
+void end_game_threads(RDRAM_ARG1);
 // Waits, on another thread, until all of them have ended. False if the program quits meanwhile.
 bool wait_for_game_threads_ended();
 // Puts what the runtime holds for the game back as it was before the game started, after its last thread has ended: its
@@ -220,7 +220,6 @@ void set_restart_thread();
 void clear_timers();
 bool reset_events();
 void clear_external_messages();
-void clear_running_queue();
 } // namespace ultramodern
 
 #define MIN(a, b) ((a) < (b) ? (a) : (b))

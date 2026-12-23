@@ -859,7 +859,7 @@ bool recomp::restart_game(uint8_t* rdram, std::function<void()> before_boot) {
 
     // Before the restart's thread starts, which waits for the threads marked here. This one is among them, and ends as it
     // throws.
-    ultramodern::end_game_threads();
+    ultramodern::end_game_threads(rdram);
     {
         std::lock_guard lock{ boot_state.thread_mutex };
         if (boot_state.thread.joinable()) {

@@ -186,11 +186,11 @@ static struct {
     uint8_t* rdram;
     ActionQueue action_queue{};
     moodycamel::BlockingConcurrentQueue<OSTask*> sp_task_queue{};
+    moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
     // A restart's (reset_events): queued as a task once the game queues no more, and what the two threads signal.
     OSTask last_sp_task{};
     moodycamel::LightweightSemaphore sp_tasks_done{};
     moodycamel::LightweightSemaphore lists_done{};
-    moodycamel::ConcurrentQueue<OSThread*> deleted_threads{};
 } events_context{};
 
 ultramodern::renderer::ViRegs* ultramodern::renderer::get_vi_regs() {
@@ -573,9 +573,13 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
         }
         if (task == &events_context.last_sp_task) {
             // The queue keeps no order between the threads that queue into it, so a task of the game that restarts may
-            // still be in it. It isn't run: nothing is left to hear it.
-            while (events_context.sp_task_queue.try_dequeue(task)) {
-            }
+            // still be in it. It isn't run: nothing is left to hear it. (A recomp's own patch may queue the tasks as another
+            // type.)
+            []<typename T>(moodycamel::BlockingConcurrentQueue<T>& queue) {
+                T task_left;
+                while (queue.try_dequeue(task_left)) {
+                }
+            }(events_context.sp_task_queue);
             events_context.sp_tasks_done.signal();
             continue;
         }
@@ -771,7 +775,7 @@ bool ultramodern::reset_events() {
     // The game's last RSP task and display lists, which read its RDRAM. The renderer is readied for the game's start after
     // them, as for its first (renderer::prepare_for_game, whose wait doesn't end if the program quits).
     events_context.action_queue.enqueue(PrepareForGameAction{ &events_context.lists_done });
-    events_context.sp_task_queue.enqueue(&events_context.last_sp_task);
+    events_context.sp_task_queue.enqueue({ &events_context.last_sp_task });
     for (moodycamel::LightweightSemaphore* done : { &events_context.lists_done, &events_context.sp_tasks_done }) {
         while (!done->wait(10000)) {
             if (exited) {
