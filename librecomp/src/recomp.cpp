@@ -638,11 +638,16 @@ std::atomic_bool exited = false;
 moodycamel::LightweightSemaphore graphics_shutdown_ready;
 
 void ultramodern::quit() {
+    // The running game stays set: its own threads run on as the program quits, and one that starts then looks it up
+    // (run_thread_function), which ended the program in std::terminate. The reset below clears this copy instead: that
+    // line stays as it is because recomps' own patches change it.
+    std::optional<std::u8string> current_game = std::nullopt;
     exited.store(true);
     GameStatus desired = GameStatus::None;
     game_status.compare_exchange_strong(desired, GameStatus::Quit);
     game_status.notify_all();
-    // current_game stays set: a game thread that starts as the program quits still looks its game up (run_thread_function).
+    std::lock_guard<std::mutex> lock(current_game_mutex);
+    current_game.reset();
 }
 
 void recomp::mods::enable_mod(const std::string& mod_id, bool enabled) {
@@ -1194,11 +1199,35 @@ void recomp::start(const recomp::Configuration& cfg) {
         }
     }
 
+    // Once a game has started, rdram isn't freed below but goes with the process: the game's own threads and the timer
+    // thread are detached and still run, and one that touched it once freed crashed the program as it quit. The call
+    // is replaced here because recomps' own patches change the lines below.
+#ifdef _WIN32
+    [[maybe_unused]] auto VirtualFree = [](void* address, size_t size, DWORD type) -> BOOL {
+        return game_status.load() == GameStatus::Running || ::VirtualFree(address, size, type);
+    };
+#else
+    [[maybe_unused]] auto munmap = [](void* address, size_t size) {
+        return game_status.load() == GameStatus::Running ? 0 : ::munmap(address, size);
+    };
+#endif
+
     game_thread.join();
     ultramodern::join_event_threads();
     ultramodern::join_thread_cleaner_thread();
     ultramodern::join_saving_thread();
     
-    // rdram stays mapped, and goes with the process: the game's own threads and the timer thread are detached and still
-    // run here, until the process ends, and one that touched it once freed crashed the program as it quit.
+    // Free rdram.
+    bool free_failed;
+#ifdef _WIN32
+    // VirtualFree returns zero on failure.
+    free_failed = (VirtualFree(rdram, 0, MEM_RELEASE) == 0);
+#else
+    // munmap returns -1 on failure.
+    free_failed = (munmap(rdram, allocation_size) == -1);
+#endif
+
+    if (free_failed) {
+        printf("Failed to free rdram\n");
+    }
 }
