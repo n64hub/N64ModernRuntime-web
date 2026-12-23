@@ -1068,6 +1068,27 @@ void recomp::start(const recomp::Configuration& cfg) {
 
     ultramodern::gfx_callbacks_t gfx_callbacks = cfg.gfx_callbacks;
 
+#ifndef __EMSCRIPTEN__
+    // The game's own threads and the timer thread are detached, so once a game has started they run on past main's
+    // return, and one that read a global of the program's as it was destroyed (a message queue, the running game's id)
+    // crashed the program as it quit. So the process ends before those are. Registered here, not at the end, so what a
+    // recomp registers with atexit while it runs still runs, before this. What was made before this goes with the
+    // process: stdio is flushed, a std::ofstream among a recomp's globals isn't, and the exit status is 0 whatever main
+    // returned. All of it is in this function, and here in it, because recomps' own patches and older upstream commits
+    // change the lines around.
+    static std::atomic_bool game_threads_run_on = false;
+    [[maybe_unused]] static const int exit_handler = std::atexit([]() {
+        if (!game_threads_run_on.load()) {
+            return;
+        }
+        std::cout.flush();
+        std::clog.flush();
+        std::fflush(nullptr);
+        std::_Exit(EXIT_SUCCESS);
+    });
+    game_threads_run_on.store(false);  // a recomp can start another session
+#endif
+
     ultramodern::gfx_callbacks_t::gfx_data_t gfx_data{};
 
     if (gfx_callbacks.create_gfx) {
@@ -1167,6 +1188,10 @@ void recomp::start(const recomp::Configuration& cfg) {
     [[maybe_unused]] auto munmap = [](void* address, size_t size) {
         return game_status.load() == GameStatus::Running ? 0 : ::munmap(address, size);
     };
+#endif
+#ifndef __EMSCRIPTEN__
+    // Those threads run on past main's return too: the process ends before its globals are destroyed (above).
+    game_threads_run_on.store(game_status.load() == GameStatus::Running);
 #endif
 
     game_thread.join();
