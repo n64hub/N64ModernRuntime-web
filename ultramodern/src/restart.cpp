@@ -18,6 +18,15 @@ extern thread_local bool is_game_thread;
 static std::mutex turns_mutex;
 static std::condition_variable turns_changed;
 static std::vector<UltraThreadContext::Turn*> turns;
+static uint8_t* game_rdram = nullptr;
+
+// The calling thread's OSThread loses its host thread, as osDestroyThread takes it, so threads.cpp's _thread_func neither
+// starts the thread nor runs another after it.
+static void leave_thread(RDRAM_ARG1) {
+    if (ultramodern::this_thread() != NULLPTR) {
+        TO_PTR(OSThread, ultramodern::this_thread())->context = nullptr;
+    }
+}
 
 UltraThreadContext::Turn::Turn() {
     std::lock_guard lock{ turns_mutex };
@@ -33,12 +42,18 @@ UltraThreadContext::Turn::~Turn() {
 void UltraThreadContext::Turn::wait() {
     LightweightSemaphore::wait();
     if (ended) {
+        leave_thread(game_rdram);
         throw ultramodern::thread_terminated{};
     }
 }
 
-void ultramodern::end_game_threads() {
+void ultramodern::end_game_threads(RDRAM_ARG1) {
     std::lock_guard lock{ turns_mutex };
+    game_rdram = rdram;
+    leave_thread(PASS_RDRAM1);
+    while (!thread_queue_empty(PASS_RDRAM running_queue)) {
+        thread_queue_pop(PASS_RDRAM running_queue);
+    }
     // One game thread runs at a time, this one, so every other waits for its turn.
     for (UltraThreadContext::Turn* turn : turns) {
         turn->ended = true;
@@ -66,7 +81,6 @@ bool ultramodern::reset_game_state() {
     }
     // Last: the threads above sent some of these.
     clear_external_messages();
-    clear_running_queue();
     return true;
 }
 

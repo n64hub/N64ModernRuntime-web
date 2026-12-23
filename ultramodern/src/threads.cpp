@@ -221,7 +221,7 @@ static void _thread_func(RDRAM_ARG PTR(OSThread) self_, PTR(thread_func_t) entry
     }
 
     // Make sure the thread wasn't replaced or destroyed before it was started.
-    if (!thread_context->running.ended && self->context == thread_context) {
+    if (self->context == thread_context) {
         debug_printf("[Thread] Thread started: %d\n", self->id);
         try {
             // Run the thread's function with the provided argument.
@@ -235,7 +235,7 @@ static void _thread_func(RDRAM_ARG PTR(OSThread) self_, PTR(thread_func_t) entry
 
     // Check if the thread hasn't been destroyed or replaced. If so, then the thread terminated or destroyed itself,
     // so mark this thread as destroyed and run the next queued thread.
-    if (!thread_context->running.ended && self->context == thread_context) {
+    if (self->context == thread_context) {
         self->context = nullptr;
         run_next_thread(PASS_RDRAM1);
     }
