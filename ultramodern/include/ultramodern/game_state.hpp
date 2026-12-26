@@ -9,6 +9,7 @@
 //
 // A game with a timer running (osSetTimer) isn't supported: possible() is false once it has set one.
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 

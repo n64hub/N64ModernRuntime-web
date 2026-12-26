@@ -3,6 +3,7 @@
 
 // The game's threads as coroutines (ultramodern/coroutines.hpp), for threads.cpp to call in a game that has them so.
 
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 

@@ -3,6 +3,7 @@
 
 // Each file's part of game_state.hpp's copy.
 
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <type_traits>
