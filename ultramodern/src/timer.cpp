@@ -356,11 +356,11 @@ extern "C" int osSetTimer(RDRAM_ARG PTR(OSTimer) t_, OSTime countdown, OSTime in
     } else {
         t->timestamp = countdown + time_now();
     }
+    timer_set.store(true, std::memory_order_relaxed);
     t->interval = interval;
     t->mq = mq;
     t->msg = msg;
 
-    timer_set.store(true, std::memory_order_relaxed);
     timer_context.action_queue.enqueue(AddTimerAction{ t_ });
 
     return 0;
