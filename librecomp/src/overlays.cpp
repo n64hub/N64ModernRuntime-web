@@ -312,6 +312,38 @@ void recomp::overlays::restore_loaded_overlays() {
     std::copy(kept_overlays.section_addresses.begin(), kept_overlays.section_addresses.end(), section_addresses);
 }
 
+// The sections loaded and where: the functions follow from them.
+void recomp::overlays::copy_out_loaded_overlays(std::vector<uint8_t>& to) {
+    const size_t size = loaded_sections.size() * sizeof(LoadedSection);
+    const uint8_t* size_bytes = reinterpret_cast<const uint8_t*>(&size);
+    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(loaded_sections.data());
+    to.insert(to.end(), size_bytes, size_bytes + sizeof(size));
+    to.insert(to.end(), bytes, bytes + size);
+}
+
+size_t recomp::overlays::put_back_loaded_overlays(const uint8_t* from) {
+    static_assert(std::is_trivially_copyable_v<LoadedSection>);
+    size_t size;
+    std::memcpy(&size, from, sizeof(size));
+    from += sizeof(size);
+    if (size != loaded_sections.size() * sizeof(LoadedSection) || std::memcmp(loaded_sections.data(), from, size) != 0) {
+        for (const LoadedSection& loaded : loaded_sections) {
+            const SectionTableEntry& section = sections_info.code_sections[loaded.section_table_index];
+            for (size_t func_index = 0; func_index < section.num_funcs; func_index++) {
+                func_map.erase(section.funcs[func_index].offset + loaded.loaded_ram_addr);
+            }
+            section_addresses[section.index] = section.ram_addr;
+        }
+        std::vector<LoadedSection> sections(size / sizeof(LoadedSection), LoadedSection{ 0, 0 });
+        std::memcpy(static_cast<void*>(sections.data()), from, size);
+        loaded_sections.clear();
+        for (const LoadedSection& loaded : sections) {
+            load_overlay(loaded.section_table_index, loaded.loaded_ram_addr);
+        }
+    }
+    return sizeof(size) + size;
+}
+
 // Finds a function given a section's index and the function's offset into the section.
 bool recomp::overlays::get_func_entry_by_section_index_function_offset(uint16_t code_section_index, uint32_t function_offset, FuncEntry& func_out) {
     if (code_section_index >= sections_info.num_code_sections) {

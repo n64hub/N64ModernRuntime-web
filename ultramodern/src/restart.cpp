@@ -8,7 +8,9 @@
 #include <vector>
 
 #include "ultramodern/ultra64.h"
+#include "ultramodern/coroutines.hpp"
 #include "ultramodern/ultramodern.hpp"
+#include "coroutine_threads.hpp"
 
 extern std::atomic_bool exited;
 // threads.cpp's
@@ -54,6 +56,9 @@ void ultramodern::end_game_threads(RDRAM_ARG1) {
     while (!thread_queue_empty(PASS_RDRAM running_queue)) {
         thread_queue_pop(PASS_RDRAM running_queue);
     }
+    if (coroutines::enabled()) {
+        coroutine_threads::forget_others();
+    }
     // One game thread runs at a time, this one, so every other waits for its turn.
     for (UltraThreadContext::Turn* turn : turns) {
         turn->ended = true;
@@ -66,7 +71,7 @@ void ultramodern::end_game_threads(RDRAM_ARG1) {
 bool ultramodern::wait_for_game_threads_ended() {
     std::unique_lock lock{ turns_mutex };
     // The thread that deletes the contexts stops as the program quits.
-    while (!turns_changed.wait_for(lock, std::chrono::milliseconds{ 10 }, []() { return turns.empty(); })) {
+    while (!turns_changed.wait_for(lock, std::chrono::milliseconds{ 10 }, []() { return turns.empty() && coroutine_threads::done(); })) {
         if (exited) {
             return false;
         }
@@ -86,4 +91,5 @@ bool ultramodern::reset_game_state() {
 
 void ultramodern::set_restart_thread() {
     ::is_game_thread = true;
+    coroutines::begin_game();
 }

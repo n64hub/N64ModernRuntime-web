@@ -48,6 +48,8 @@ namespace recomp {
     void init_heap(uint8_t* rdram, uint32_t address);
     void* alloc(uint8_t* rdram, size_t size);
     void free(uint8_t* rdram, void* mem);
+    // Past the highest address the heap has used since the game started: past it RDRAM is as it was then, zeroed.
+    uint32_t heap_end();
 }
 
 extern "C" void recomp_alloc(uint8_t* rdram, recomp_context* ctx);
