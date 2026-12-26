@@ -96,35 +96,6 @@ struct {
     std::mutex save_buffer_mutex;
 } save_context;
 
-// The save's part of a copy of the game's state (game_state.cpp).
-void copy_out_save(std::vector<uint8_t>& to) {
-    std::lock_guard lock{ save_context.save_buffer_mutex };
-    const size_t size = save_context.save_buffer.size();
-    const uint8_t* size_bytes = reinterpret_cast<const uint8_t*>(&size);
-    to.insert(to.end(), size_bytes, size_bytes + sizeof(size));
-    to.insert(to.end(), save_context.save_buffer.begin(), save_context.save_buffer.end());
-}
-
-size_t put_back_save(const uint8_t* from) {
-    size_t size;
-    std::memcpy(&size, from, sizeof(size));
-    from += sizeof(size);
-    bool differs;
-    {
-        std::lock_guard lock{ save_context.save_buffer_mutex };
-        // Another size is another game's, and a copy doesn't outlive its game.
-        assert(size == save_context.save_buffer.size());
-        differs = std::memcmp(save_context.save_buffer.data(), from, size) != 0;
-        if (differs) {
-            std::memcpy(save_context.save_buffer.data(), from, size);
-        }
-    }
-    if (differs) {
-        save_context.write_sempahore.signal();
-    }
-    return sizeof(size) + size;
-}
-
 const std::u8string save_folder = u8"saves";
 
 extern std::filesystem::path config_path;
@@ -427,4 +398,33 @@ extern "C" void osEPiRawStartDma_recomp(RDRAM_ARG recomp_context * ctx) {
         "The application will close now, bye and good luck!"
     );
     ULTRAMODERN_QUICK_EXIT();
+}
+
+// The save's part of a copy of the game's state (game_state.cpp).
+void copy_out_save(std::vector<uint8_t>& to) {
+    std::lock_guard lock{ save_context.save_buffer_mutex };
+    const size_t size = save_context.save_buffer.size();
+    const uint8_t* size_bytes = reinterpret_cast<const uint8_t*>(&size);
+    to.insert(to.end(), size_bytes, size_bytes + sizeof(size));
+    to.insert(to.end(), save_context.save_buffer.begin(), save_context.save_buffer.end());
+}
+
+size_t put_back_save(const uint8_t* from) {
+    size_t size;
+    std::memcpy(&size, from, sizeof(size));
+    from += sizeof(size);
+    bool differs;
+    {
+        std::lock_guard lock{ save_context.save_buffer_mutex };
+        // Another size is another game's, and a copy doesn't outlive its game.
+        assert(size == save_context.save_buffer.size());
+        differs = std::memcmp(save_context.save_buffer.data(), from, size) != 0;
+        if (differs) {
+            std::memcpy(save_context.save_buffer.data(), from, size);
+        }
+    }
+    if (differs) {
+        save_context.write_sempahore.signal();
+    }
+    return sizeof(size) + size;
 }

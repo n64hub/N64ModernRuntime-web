@@ -8,13 +8,14 @@
 #include "blockingconcurrentqueue.h"
 
 #include "ultramodern/threads.hpp"
-#include "ultramodern/coroutines.hpp"
-#include "coroutine_threads.hpp"
 
 // Native APIs only used to set thread names for easier debugging
 #ifdef _WIN32
 #include <Windows.h>
 #endif
+
+#include "ultramodern/coroutines.hpp"
+#include "coroutine_threads.hpp"
 
 static ultramodern::threads::callbacks_t threads_callbacks;
 
@@ -162,6 +163,10 @@ void ultramodern::set_native_thread_priority(ThreadPriority pri) {}
 #endif
 
 void wait_for_resumed(RDRAM_ARG UltraThreadContext* thread_context) {
+    // A coroutine has waited in the call that ran the other thread.
+    if (ultramodern::coroutines::enabled()) {
+        return;
+    }
     thread_context->running.wait();
     // If this thread's context was replaced by another thread or deleted, destroy it again from its own context.
     // This will trigger thread cleanup instead.
@@ -175,6 +180,10 @@ void wait_for_resumed(RDRAM_ARG UltraThreadContext* thread_context) {
 }
 
 void resume_thread(OSThread* t) {
+    if (ultramodern::coroutines::enabled()) {
+        ultramodern::coroutine_threads::run(t);
+        return;
+    }
     debug_printf("[Thread] Resuming execution of thread %d\n", t->id);
     t->context->running.signal();
 }
@@ -185,28 +194,21 @@ void run_next_thread(RDRAM_ARG1) {
     }
 
     OSThread* to_run = TO_PTR(OSThread, ultramodern::thread_queue_pop(PASS_RDRAM ultramodern::running_queue));
+    if (ultramodern::coroutines::enabled()) {
+        ultramodern::coroutine_threads::run(to_run);
+        return;
+    }
     debug_printf("[Scheduling] Resuming execution of thread %d\n", to_run->id);
     to_run->context->running.signal();
 }
 
 void ultramodern::run_next_thread_and_wait(RDRAM_ARG1) {
-    if (coroutines::enabled()) {
-        if (thread_queue_empty(PASS_RDRAM running_queue)) {
-            throw std::runtime_error("No threads left to run!\n");
-        }
-        coroutine_threads::run(PASS_RDRAM TO_PTR(OSThread, thread_queue_pop(PASS_RDRAM running_queue)));
-        return;
-    }
     UltraThreadContext* cur_context = TO_PTR(OSThread, thread_self)->context;
     run_next_thread(PASS_RDRAM1);
     wait_for_resumed(PASS_RDRAM cur_context);
 }
 
 void ultramodern::resume_thread_and_wait(RDRAM_ARG OSThread *t) {
-    if (coroutines::enabled()) {
-        coroutine_threads::run(PASS_RDRAM t);
-        return;
-    }
     UltraThreadContext* cur_context = TO_PTR(OSThread, thread_self)->context;
     resume_thread(t);
     wait_for_resumed(PASS_RDRAM cur_context);

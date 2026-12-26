@@ -10,8 +10,6 @@
 #include <cstring>
 
 #include "blockingconcurrentqueue.h"
-#include "ultramodern/game_state.hpp"
-#include "game_state_parts.hpp"
 
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
@@ -19,6 +17,8 @@
 
 #include "ultramodern/rsp.hpp"
 #include "ultramodern/renderer_context.hpp"
+#include "ultramodern/game_state.hpp"
+#include "game_state_parts.hpp"
 
 static ultramodern::events::callbacks_t events_callbacks{};
 
@@ -854,7 +854,6 @@ void ultramodern::game_state::copy_out_events(std::vector<uint8_t>& to) {
 void ultramodern::game_state::put_back_events(const uint8_t*& from) {
     EventsState state;
     take(from, state);
-    std::lock_guard lock{ events_context.message_mutex };
     {
         std::lock_guard vi_lock{ events_context.vi.update_mutex };
         events_context.vi.cur_state = state.cur_state;
@@ -863,23 +862,27 @@ void ultramodern::game_state::put_back_events(const uint8_t*& from) {
         events_context.vi.states[1] = state.states[1];
         events_context.vi.regs = state.regs;
     }
-    int i = 0;
-    const auto put_queue = [&](auto& event) {
-        event.mq = state.mqs[i];
-        event.msg = state.msgs[i++];
-    };
-    put_queue(events_context.sp);
-    put_queue(events_context.dp);
-    put_queue(events_context.ai);
-    put_queue(events_context.si);
-    // The messages that came before this are the game's that is left. The display lists the renderer had in hand at the
-    // copy have long been drawn, or never will be: the game only hears that they are done.
-    clear_external_messages();
+    {
+        std::lock_guard lock{ events_context.message_mutex };
+        int i = 0;
+        const auto put_queue = [&](auto& event) {
+            event.mq = state.mqs[i];
+            event.msg = state.msgs[i++];
+        };
+        put_queue(events_context.sp);
+        put_queue(events_context.dp);
+        put_queue(events_context.ai);
+        put_queue(events_context.si);
+        // The messages that came before this are the game's that is left.
+        clear_external_messages();
+    }
+    // The display lists the renderer had in hand at the copy have long been drawn, or never will be: the game only hears
+    // that they are done.
     for (int32_t left = 0; left < state.graphics_sp_left; left++) {
-        ultramodern::enqueue_external_message_src(events_context.sp.mq, events_context.sp.msg, false, ultramodern::EventMessageSource::Sp);
+        sp_complete();
     }
     for (int32_t left = 0; left < state.graphics_dp_left; left++) {
-        ultramodern::enqueue_external_message_src(events_context.dp.mq, events_context.dp.msg, false, ultramodern::EventMessageSource::Dp);
+        dp_complete();
     }
 }
 

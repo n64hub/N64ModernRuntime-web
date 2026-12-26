@@ -16,7 +16,7 @@ void create(RDRAM_ARG PTR(OSThread) t, OSId id, PTR(thread_func_t) entrypoint, P
 // The first thread the game starts, from its entrypoint: starts the host thread that runs them all from then on.
 void start_first(RDRAM_ARG PTR(OSThread) t);
 // Gives the turn to `to` and returns when the calling thread gets its next.
-void run(RDRAM_ARG OSThread* to);
+void run(OSThread* to);
 // Another thread's, which isn't running.
 void destroy(OSThread* t);
 

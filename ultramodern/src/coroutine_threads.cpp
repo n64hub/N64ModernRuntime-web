@@ -111,7 +111,8 @@ void ultramodern::coroutine_threads::start_first(RDRAM_ARG PTR(OSThread) t) {
     }, thread_of(TO_PTR(OSThread, t))->waits_on }.detach();
 }
 
-void ultramodern::coroutine_threads::run(RDRAM_ARG OSThread* to) {
+void ultramodern::coroutine_threads::run(OSThread* to) {
+    uint8_t* rdram = game_rdram;
     const PTR(OSThread) self = thread_self;
     thread_of(TO_PTR(OSThread, self))->waits_on = coroutines::current();
     coroutines::switch_to(thread_of(to)->waits_on);
