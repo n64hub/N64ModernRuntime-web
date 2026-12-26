@@ -24,6 +24,7 @@
 #include "ultramodern/coroutines.hpp"
 #include "ultramodern/error_handling.hpp"
 #include "librecomp/addresses.hpp"
+#include "librecomp/written_pages.hpp"
 #include "librecomp/mods.hpp"
 #include "recompiler/live_recompiler.h"
 #ifdef RECOMP_ROM_ARCHIVES
@@ -1165,7 +1166,11 @@ void recomp::start(const recomp::Configuration& cfg) {
 #ifdef _WIN32
     // Reserve the whole range and commit only the memory size: committed pages count against Windows' commit limit
     // even when they can't be accessed, and reserved ones fault on access just the same.
-    rdram = reinterpret_cast<uint8_t*>(VirtualAlloc(nullptr, allocation_size, MEM_RESERVE, PAGE_NOACCESS));
+    const DWORD watch = recomp::written_pages::tracked() ? MEM_WRITE_WATCH : 0;
+    rdram = reinterpret_cast<uint8_t*>(VirtualAlloc(nullptr, allocation_size, MEM_RESERVE | watch, PAGE_NOACCESS));
+    if (rdram == nullptr && watch != 0) {
+        rdram = reinterpret_cast<uint8_t*>(VirtualAlloc(nullptr, allocation_size, MEM_RESERVE, PAGE_NOACCESS));
+    }
     alloc_failed = (rdram == nullptr);
     if (!alloc_failed) {
         // VirtualAlloc returns nullptr on failure.
@@ -1190,6 +1195,7 @@ void recomp::start(const recomp::Configuration& cfg) {
         ultramodern::error_handling::message_box("Failed to allocate memory!");
         return;
     }
+    recomp::written_pages::set_memory(rdram, mem_size);
 
     recomp::register_heap_exports();
     recomp::mods::register_config_exports();
