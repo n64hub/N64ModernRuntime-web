@@ -2,8 +2,17 @@
 #include <cstdio>
 
 #include "ultramodern/ultramodern.hpp"
+#include "game_state_parts.hpp"
 
 static PTR(OSThread) running_queue_impl = NULLPTR;
+
+void ultramodern::game_state::copy_out_running_queue(std::vector<uint8_t>& to) {
+    put(to, running_queue_impl);
+}
+
+void ultramodern::game_state::put_back_running_queue(const uint8_t*& from) {
+    take(from, running_queue_impl);
+}
 
 static PTR(OSThread)* queue_to_ptr(RDRAM_ARG PTR(PTR(OSThread)) queue) {
     if (queue == ultramodern::running_queue) {

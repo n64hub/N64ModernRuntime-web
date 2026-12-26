@@ -1,12 +1,12 @@
 #include "coroutine_threads.hpp"
 
 #include <atomic>
-#include <cstring>
 #include <stdexcept>
 #include <thread>
 
 #include "ultramodern/coroutines.hpp"
 #include "ultramodern/ultramodern.hpp"
+#include "game_state_parts.hpp"
 
 namespace coroutines = ultramodern::coroutines;
 
@@ -135,11 +135,12 @@ bool ultramodern::coroutine_threads::done() {
 }
 
 void ultramodern::coroutine_threads::copy_out(std::vector<uint8_t>& to) {
-    const uint8_t* bytes = reinterpret_cast<const uint8_t*>(&table);
-    to.insert(to.end(), bytes, bytes + sizeof(table));
+    game_state::put(to, table);
+    game_state::put(to, thread_self);
 }
 
 size_t ultramodern::coroutine_threads::put_back(const uint8_t* from) {
-    std::memcpy(&table, from, sizeof(table));
-    return sizeof(table);
+    game_state::take(from, table);
+    game_state::take(from, thread_self);
+    return sizeof(table) + sizeof(thread_self);
 }

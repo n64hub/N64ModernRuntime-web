@@ -5,6 +5,7 @@
 
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
+#include "game_state_parts.hpp"
 
 struct QueuedMessage {
     PTR(OSMesgQueue) mq;
@@ -120,6 +121,32 @@ void ultramodern::clear_external_messages() {
     }
 #if ULTRAMODERN_HOLD_BLOCKED_MESSAGES
     QueuedMessage::blocked_messages.clear();
+#endif
+}
+
+void ultramodern::game_state::deliver_messages(RDRAM_ARG1) {
+    dequeue_external_messages(PASS_RDRAM1);
+}
+
+// Only the blocked ones: a message in external_messages came after the copy's settle, and whoever sent it will send it
+// again (the VI thread) or is counted (the renderer's, in events.cpp).
+void ultramodern::game_state::copy_out_messages(std::vector<uint8_t>& to) {
+#if ULTRAMODERN_HOLD_BLOCKED_MESSAGES
+    put(to, QueuedMessage::blocked_messages.size());
+    for (const QueuedMessage& message : QueuedMessage::blocked_messages) {
+        put(to, message);
+    }
+#endif
+}
+
+void ultramodern::game_state::put_back_messages(const uint8_t*& from) {
+#if ULTRAMODERN_HOLD_BLOCKED_MESSAGES
+    size_t count;
+    take(from, count);
+    QueuedMessage::blocked_messages.resize(count);
+    for (QueuedMessage& message : QueuedMessage::blocked_messages) {
+        take(from, message);
+    }
 #endif
 }
 

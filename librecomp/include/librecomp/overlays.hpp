@@ -35,6 +35,9 @@ namespace recomp {
         // Which overlays and functions are loaded where: kept as a game starts, and put back for its restart.
         void keep_loaded_overlays();
         void restore_loaded_overlays();
+        // The same for a copy of the game's state (game_state.hpp), which put_back returns how much of it read.
+        void copy_out_loaded_overlays(std::vector<uint8_t>& to);
+        size_t put_back_loaded_overlays(const uint8_t* from);
         const std::unordered_map<uint32_t, uint16_t>& get_vrom_to_section_map();
         uint32_t get_section_ram_addr(uint16_t code_section_index);
         std::span<const RelocEntry> get_section_relocs(uint16_t code_section_index);

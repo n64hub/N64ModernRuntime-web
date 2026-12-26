@@ -6,6 +6,7 @@
 
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
+#include "game_state_parts.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -16,6 +17,10 @@
 static std::chrono::high_resolution_clock::time_point start_time = std::chrono::high_resolution_clock::now();
 // Offset of the duration since program start used to calculate the value for osGetTime. 
 static int64_t ostime_offset = 0;
+// How far the game's own clock is behind time_now(): 0 but for a game taken back to where it was (game_state.hpp), whose
+// clock goes on from the time it was then.
+static std::atomic<int64_t> game_clock_behind = 0;
+static std::atomic_bool timer_set = false;
 // Game speed multiplier (1 means no speedup)
 constexpr uint32_t speed_multiplier = 1;
 // N64 CPU counter ticks per millisecond
@@ -320,7 +325,7 @@ std::chrono::high_resolution_clock::duration ultramodern::time_since_start() {
 }
 
 extern "C" u32 osGetCount() {
-    uint64_t total_count = time_now();
+    uint64_t total_count = time_now() - game_clock_behind.load(std::memory_order_relaxed);
 
     // Allow for overflows, which is how osGetCount behaves
     return (uint32_t)total_count;
@@ -331,13 +336,13 @@ extern "C" void osSetCount(u32 count) {
 }
 
 extern "C" OSTime osGetTime() {
-    uint64_t total_count = time_now() - ostime_offset;
+    uint64_t total_count = time_now() - game_clock_behind.load(std::memory_order_relaxed) - ostime_offset;
 
     return total_count;
 }
 
 extern "C" void osSetTime(OSTime t) {
-    ostime_offset = time_now() - t;
+    ostime_offset = time_now() - game_clock_behind.load(std::memory_order_relaxed) - t;
 }
 
 extern "C" int osSetTimer(RDRAM_ARG PTR(OSTimer) t_, OSTime countdown, OSTime interval, PTR(OSMesgQueue) mq, OSMesg msg) {
@@ -354,6 +359,7 @@ extern "C" int osSetTimer(RDRAM_ARG PTR(OSTimer) t_, OSTime countdown, OSTime in
     t->mq = mq;
     t->msg = msg;
 
+    timer_set.store(true, std::memory_order_relaxed);
     timer_context.action_queue.enqueue(AddTimerAction{ t_ });
 
     return 0;
@@ -370,6 +376,24 @@ void ultramodern::clear_timers() {
     timer_context.action_queue.enqueue(RemoveTimerAction{ every_timer });
     timers_cleared.wait();
     ostime_offset = 0;
+    game_clock_behind = 0;
+    timer_set = false;
+}
+
+bool ultramodern::game_state::timers_used() {
+    return timer_set.load(std::memory_order_relaxed);
+}
+
+void ultramodern::game_state::copy_out_clock(std::vector<uint8_t>& to) {
+    put(to, int64_t(time_now()) - game_clock_behind.load(std::memory_order_relaxed));
+    put(to, ostime_offset);
+}
+
+void ultramodern::game_state::put_back_clock(const uint8_t*& from) {
+    int64_t count;
+    take(from, count);
+    game_clock_behind = int64_t(time_now()) - count;
+    take(from, ostime_offset);
 }
 
 #ifdef _WIN32

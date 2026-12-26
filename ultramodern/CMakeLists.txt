@@ -76,6 +76,7 @@ target_sources(ultramodern PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/restart.cpp"
 target_sources(ultramodern PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/coroutines.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/coroutine_threads.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game_state.cpp"
 )
 
 # The VI thread queues a VI's screen update after it swaps in the framebuffer the game gave it, not before
