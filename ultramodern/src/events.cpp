@@ -10,12 +10,12 @@
 #include <cstring>
 
 #include "blockingconcurrentqueue.h"
+#include "ultramodern/game_state.hpp"
+#include "game_state_parts.hpp"
 
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
 #include "ultramodern/extensions.h"
-#include "ultramodern/game_state.hpp"
-#include "game_state_parts.hpp"
 
 #include "ultramodern/rsp.hpp"
 #include "ultramodern/renderer_context.hpp"
@@ -193,15 +193,6 @@ static struct {
     OSTask last_sp_task{};
     moodycamel::LightweightSemaphore sp_tasks_done{};
     moodycamel::LightweightSemaphore lists_done{};
-    // What the game still waits for, for a copy of its state (game_state.hpp): the RSP tasks and graphics tasks queued or
-    // in hand, and under message_mutex how many of the graphics tasks' RSP and RDP dones haven't gone yet.
-    std::atomic<int32_t> rsp_tasks_left = 0;
-    std::atomic<int32_t> graphics_tasks_left = 0;
-    int32_t graphics_sp_left = 0;
-    int32_t graphics_dp_left = 0;
-    // The two as they were when the messages were last delivered for a copy (settle_for_copy).
-    int32_t copy_sp_left = 0;
-    int32_t copy_dp_left = 0;
 } events_context{};
 
 ultramodern::renderer::ViRegs* ultramodern::renderer::get_vi_regs() {
@@ -552,10 +543,8 @@ void sp_complete() {
 #endif
 
     uint8_t* rdram = events_context.rdram;
+    const auto counted = ultramodern::game_state::sp_done(std::this_thread::get_id() == events_context.sp.task_thread.get_id());
     std::lock_guard lock{ events_context.message_mutex };
-    if (std::this_thread::get_id() != events_context.sp.task_thread.get_id() && events_context.graphics_sp_left > 0) {
-        events_context.graphics_sp_left--;
-    }
     ultramodern::enqueue_external_message_src(events_context.sp.mq, events_context.sp.msg, false, ultramodern::EventMessageSource::Sp);
 }
 
@@ -566,10 +555,8 @@ void dp_complete() {
     }
 
     uint8_t* rdram = events_context.rdram;
+    const auto counted = ultramodern::game_state::dp_done();
     std::lock_guard lock{ events_context.message_mutex };
-    if (events_context.graphics_dp_left > 0) {
-        events_context.graphics_dp_left--;
-    }
     ultramodern::enqueue_external_message_src(events_context.dp.mq, events_context.dp.msg, false, ultramodern::EventMessageSource::Dp);
 }
 
@@ -608,7 +595,6 @@ void task_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_r
 
         // Tell the game that the RSP has completed
         sp_complete();
-        events_context.rsp_tasks_left--;
     }
 }
 
@@ -708,7 +694,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                 // TODO hook the parsed event up to the actual parsing point when a callback is added to RT64.
                 ultramodern::extensions::on_displaylist_parsed(displaylist);
                 ultramodern::extensions::on_displaylist_completed(displaylist);
-                events_context.graphics_tasks_left--;
+                ultramodern::game_state::graphics_task_over();
                 // printf("Renderer ProcessDList time: %d us\n", static_cast<u32>(std::chrono::duration_cast<std::chrono::microseconds>(renderer_end - renderer_start).count()));
             }
             else if (const auto* screen_update_action = std::get_if<ScreenUpdateAction>(&action)) {
@@ -802,16 +788,13 @@ bool ultramodern::reset_events() {
             }
         }
     }
+    game_state::forget_tasks();
 
     std::lock_guard lock{ events_context.message_mutex };
     events_context.sp.mq = NULLPTR;
     events_context.dp.mq = NULLPTR;
     events_context.ai.mq = NULLPTR;
     events_context.si.mq = NULLPTR;
-    events_context.rsp_tasks_left = 0;
-    events_context.graphics_tasks_left = 0;
-    events_context.graphics_sp_left = 0;
-    events_context.graphics_dp_left = 0;
 
     // The dummy mode and framebuffer, as the VI thread shows them before a game starts (set_dummy_vi).
     std::lock_guard vi_lock{ events_context.vi.update_mutex };
@@ -823,20 +806,22 @@ bool ultramodern::reset_events() {
     return true;
 }
 
+// The tasks left as the messages were last delivered for a copy (settle_for_copy).
+static ultramodern::game_state::TasksLeft copy_left{};
+
 void ultramodern::game_state::settle_for_copy(RDRAM_ARG1) {
-    while (events_context.rsp_tasks_left != 0 && !exited) {
+    while (tasks_left().rsp != 0 && !exited) {
         std::this_thread::yield();
     }
     // Every message sent by now is in RDRAM after this, and every one after it is counted in a copy as still to come. The
     // VI's isn't: the next VI sends another.
+    const auto held = hold_tasks(copy_left);
     std::lock_guard lock{ events_context.message_mutex };
     deliver_messages(PASS_RDRAM1);
-    events_context.copy_sp_left = events_context.graphics_sp_left;
-    events_context.copy_dp_left = events_context.graphics_dp_left;
 }
 
 void ultramodern::game_state::settle_for_put_back() {
-    while ((events_context.rsp_tasks_left != 0 || events_context.graphics_tasks_left != 0) && !exited) {
+    for (TasksLeft left = tasks_left(); (left.rsp != 0 || left.graphics != 0) && !exited; left = tasks_left()) {
         std::this_thread::sleep_for(std::chrono::microseconds(100));
     }
 }
@@ -863,7 +848,7 @@ void ultramodern::game_state::copy_out_events(std::vector<uint8_t>& to) {
         events_context.vi.cur_state, events_context.vi.field,
         { events_context.vi.states[0], events_context.vi.states[1] }, events_context.vi.regs,
         { sp.mq, dp.mq, ai.mq, si.mq }, { sp.msg, dp.msg, ai.msg, si.msg },
-        events_context.copy_sp_left, events_context.copy_dp_left });
+        copy_left.graphics_sp, copy_left.graphics_dp });
 }
 
 void ultramodern::game_state::put_back_events(const uint8_t*& from) {
@@ -1025,17 +1010,10 @@ void ultramodern::submit_rsp_task(RDRAM_ARG PTR(OSTask) task_) {
 
     // Send gfx tasks to the graphics action queue
     if (task->t.type == M_GFXTASK) {
-        {
-            std::lock_guard lock{ events_context.message_mutex };
-            events_context.graphics_sp_left++;
-            events_context.graphics_dp_left++;
-        }
-        events_context.graphics_tasks_left++;
         events_context.action_queue.enqueue(SpTaskAction{ *task });
     }
     // Set all other tasks as the RSP task
     else {
-        events_context.rsp_tasks_left++;
         events_context.sp_task_queue.enqueue(task);
     }
 }

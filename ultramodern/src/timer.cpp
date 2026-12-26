@@ -3,10 +3,10 @@
 #include <set>
 #include <unordered_map>
 #include "blockingconcurrentqueue.h"
+#include "game_state_parts.hpp"
 
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
-#include "game_state_parts.hpp"
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -17,10 +17,6 @@
 static std::chrono::high_resolution_clock::time_point start_time = std::chrono::high_resolution_clock::now();
 // Offset of the duration since program start used to calculate the value for osGetTime. 
 static int64_t ostime_offset = 0;
-// How far the game's own clock is behind time_now(): 0 but for a game taken back to where it was (game_state.hpp), whose
-// clock goes on from the time it was then.
-static std::atomic<int64_t> game_clock_behind = 0;
-static std::atomic_bool timer_set = false;
 // Game speed multiplier (1 means no speedup)
 constexpr uint32_t speed_multiplier = 1;
 // N64 CPU counter ticks per millisecond
@@ -323,6 +319,11 @@ std::chrono::high_resolution_clock::time_point ultramodern::get_start() {
 std::chrono::high_resolution_clock::duration ultramodern::time_since_start() {
     return std::chrono::high_resolution_clock::now() - start_time;
 }
+
+// How far the game's own clock is behind time_now(): 0 but for a game taken back to where it was (game_state.hpp), whose
+// clock goes on from the time it was then.
+static std::atomic<int64_t> game_clock_behind = 0;
+static std::atomic_bool timer_set = false;
 
 extern "C" u32 osGetCount() {
     uint64_t total_count = time_now() - game_clock_behind.load(std::memory_order_relaxed);

@@ -11,7 +11,8 @@
 
 namespace ultramodern::coroutine_threads {
 
-void create(RDRAM_ARG PTR(OSThread) t, PTR(thread_func_t) entrypoint, PTR(void) arg);
+// osCreateThread.
+void create(RDRAM_ARG PTR(OSThread) t, OSId id, PTR(thread_func_t) entrypoint, PTR(void) arg, PTR(void) sp, OSPri pri);
 // The first thread the game starts, from its entrypoint: starts the host thread that runs them all from then on.
 void start_first(RDRAM_ARG PTR(OSThread) t);
 // Gives the turn to `to` and returns when the calling thread gets its next.

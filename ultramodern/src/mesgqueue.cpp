@@ -2,10 +2,10 @@
 #include <thread>
 
 #include "blockingconcurrentqueue.h"
+#include "game_state_parts.hpp"
 
 #include "ultramodern/ultra64.h"
 #include "ultramodern/ultramodern.hpp"
-#include "game_state_parts.hpp"
 
 struct QueuedMessage {
     PTR(OSMesgQueue) mq;

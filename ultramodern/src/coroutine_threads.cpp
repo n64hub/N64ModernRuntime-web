@@ -69,7 +69,7 @@ void thread_main(void* which) {
 
 } // namespace
 
-void ultramodern::coroutine_threads::create(RDRAM_ARG PTR(OSThread) t_, PTR(thread_func_t) entrypoint, PTR(void) arg) {
+void ultramodern::coroutine_threads::create(RDRAM_ARG PTR(OSThread) t_, OSId id, PTR(thread_func_t) entrypoint, PTR(void) arg, PTR(void) sp, OSPri pri) {
     game_rdram = rdram;
     Thread* free = nullptr;
     for (Thread& thread : table.each) {
@@ -87,7 +87,15 @@ void ultramodern::coroutine_threads::create(RDRAM_ARG PTR(OSThread) t_, PTR(thre
     }
     const int coroutine = coroutines::make(thread_main, free);
     *free = { true, t_, entrypoint, arg, coroutine, coroutine };
-    TO_PTR(OSThread, t_)->context = reinterpret_cast<UltraThreadContext*>(free);
+
+    OSThread* t = TO_PTR(OSThread, t_);
+    t->next = NULLPTR;
+    t->queue = NULLPTR;
+    t->priority = pri;
+    t->id = id;
+    t->state = OSThreadState::STOPPED;
+    t->sp = sp - 0x10; // Set up the first stack frame
+    t->context = reinterpret_cast<UltraThreadContext*>(free);
 }
 
 void ultramodern::coroutine_threads::start_first(RDRAM_ARG PTR(OSThread) t) {

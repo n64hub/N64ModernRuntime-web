@@ -299,6 +299,10 @@ extern "C" void osStartThread(RDRAM_ARG PTR(OSThread) t_) {
 
 extern "C" void osCreateThread(RDRAM_ARG PTR(OSThread) t_, OSId id, PTR(thread_func_t) entrypoint, PTR(void) arg, PTR(void) sp, OSPri pri) {
     debug_printf("[os] Create Thread %d\n", id);
+    if (ultramodern::coroutines::enabled()) {
+        ultramodern::coroutine_threads::create(PASS_RDRAM t_, id, entrypoint, arg, sp, pri);
+        return;
+    }
     OSThread *t = TO_PTR(OSThread, t_);
     
     t->next = NULLPTR;
@@ -307,11 +311,6 @@ extern "C" void osCreateThread(RDRAM_ARG PTR(OSThread) t_, OSId id, PTR(thread_f
     t->id = id;
     t->state = OSThreadState::STOPPED;
     t->sp = sp - 0x10; // Set up the first stack frame
-
-    if (ultramodern::coroutines::enabled()) {
-        ultramodern::coroutine_threads::create(PASS_RDRAM t_, entrypoint, arg);
-        return;
-    }
 
     // Spawn a new thread, which will immediately pause itself and wait until it's been started.
     // Pass the context as an argument to the thread function to ensure that it can't get cleared before the thread captures its value.

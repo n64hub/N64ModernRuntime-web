@@ -6,6 +6,58 @@
 
 namespace coroutines = ultramodern::coroutines;
 
+static ultramodern::game_state::TasksLeft left{};
+// Taken before the events' message mutex.
+static std::mutex left_mutex;
+
+static std::unique_lock<std::mutex> count_done(int32_t& count) {
+    std::unique_lock lock{ left_mutex };
+    // One nobody told of may be done too (a game's own osSpTaskStartGo).
+    if (count > 0) {
+        count--;
+    }
+    return lock;
+}
+
+ultramodern::game_state::TasksLeft ultramodern::game_state::tasks_left() {
+    std::lock_guard lock{ left_mutex };
+    return left;
+}
+
+std::unique_lock<std::mutex> ultramodern::game_state::hold_tasks(TasksLeft& left_) {
+    std::unique_lock lock{ left_mutex };
+    left_ = left;
+    return lock;
+}
+
+void ultramodern::game_state::task_started(bool graphics) {
+    std::lock_guard lock{ left_mutex };
+    if (graphics) {
+        left.graphics++;
+        left.graphics_sp++;
+        left.graphics_dp++;
+    } else {
+        left.rsp++;
+    }
+}
+
+std::unique_lock<std::mutex> ultramodern::game_state::sp_done(bool rsp_task) {
+    return count_done(rsp_task ? left.rsp : left.graphics_sp);
+}
+
+std::unique_lock<std::mutex> ultramodern::game_state::dp_done() {
+    return count_done(left.graphics_dp);
+}
+
+void ultramodern::game_state::graphics_task_over() {
+    count_done(left.graphics);
+}
+
+void ultramodern::game_state::forget_tasks() {
+    std::lock_guard lock{ left_mutex };
+    left = {};
+}
+
 bool ultramodern::game_state::possible() {
     return coroutines::enabled() && !timers_used();
 }
