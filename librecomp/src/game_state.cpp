@@ -1,10 +1,16 @@
 #include "librecomp/game_state.hpp"
 
+#include "librecomp/addresses.hpp"
 #include "librecomp/overlays.hpp"
 
 // pi.cpp's
 void copy_out_save(std::vector<uint8_t>& to);
 size_t put_back_save(const uint8_t* from);
+
+size_t recomp::game_state::rdram_size() {
+    // The heap is the last thing in it.
+    return recomp::heap_end() - 0x80000000U;
+}
 
 void recomp::game_state::copy_out(std::vector<uint8_t>& to) {
     recomp::overlays::copy_out_loaded_overlays(to);

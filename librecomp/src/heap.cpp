@@ -1,3 +1,7 @@
+#include <algorithm>
+#include <atomic>
+#include <bit>
+
 #include "o1heap/o1heap.h"
 
 #include "librecomp/addresses.hpp"
@@ -5,6 +9,8 @@
 #include "librecomp/helpers.hpp"
 
 static uint32_t heap_offset;
+// Past the last byte the heap has ever written since init_heap, its own blocks' headers included.
+static std::atomic<uint32_t> heap_end_offset;
 
 static inline O1HeapInstance* get_heap(uint8_t* rdram) {
     return reinterpret_cast<O1HeapInstance*>(&rdram[heap_offset]);
@@ -40,10 +46,24 @@ void recomp::init_heap(uint8_t* rdram, uint32_t address) {
     printf("Initializing recomp heap at offset 0x%08X with size 0x%08X\n", heap_offset, static_cast<uint32_t>(heap_size));
 
     o1heapInit(&rdram[heap_offset], heap_size);
+    // o1heap's own state and the first block's header, well under a page.
+    heap_end_offset = heap_offset + 4096;
 }
 
 void* recomp::alloc(uint8_t* rdram, size_t size) {
-    return o1heapAllocate(get_heap(rdram), size);
+    void* mem = o1heapAllocate(get_heap(rdram), size);
+    if (mem != nullptr) {
+        // o1heap gives a block whose size, its header's 16 bytes included, is a power of 2, and writes the header of the
+        // free one after it.
+        const uint32_t block = static_cast<uint32_t>(static_cast<uint8_t*>(mem) - rdram) - O1HEAP_ALIGNMENT;
+        const uint32_t end = block + std::bit_ceil(static_cast<uint32_t>(size + O1HEAP_ALIGNMENT)) + 2 * O1HEAP_ALIGNMENT;
+        heap_end_offset = std::max(heap_end_offset.load(), end);
+    }
+    return mem;
+}
+
+uint32_t recomp::heap_end() {
+    return 0x80000000U + heap_end_offset;
 }
 
 void recomp::free(uint8_t* rdram, void* mem) {
