@@ -2,6 +2,7 @@
 #include <cstring>
 
 #include "ultramodern/rsp.hpp"
+#include "game_state_parts.hpp"
 
 #if ULTRAMODERN_YIELDS_END_QUEUED_GRAPHICS
 #include <mutex>
@@ -115,6 +116,7 @@ void ultramodern::rsp::yield_asked() {
 #endif
 
 void ultramodern::rsp::task_submitted(RDRAM_ARG PTR(OSTask) task_) {
+    game_state::task_started(TO_PTR(OSTask, task_)->t.type == M_GFXTASK);
 #if ULTRAMODERN_YIELDS_END_QUEUED_GRAPHICS
     // Counted before the graphics thread can take it (submit_rsp_task comes after)
     if (TO_PTR(OSTask, task_)->t.type == M_GFXTASK) {

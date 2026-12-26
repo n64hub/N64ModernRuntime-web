@@ -71,6 +71,14 @@ endif()
 # A game's restart from its boot (librecomp's recomp::restart_game).
 target_sources(ultramodern PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/restart.cpp")
 
+# The game's threads as coroutines, whose state can be copied out and put back, in a recomp that asks for it as it runs
+# (ultramodern/coroutines.hpp).
+target_sources(ultramodern PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/coroutines.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/coroutine_threads.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game_state.cpp"
+)
+
 # The VI thread queues a VI's screen update after it swaps in the framebuffer the game gave it, not before
 # (src/events.cpp, vi_thread_func).
 option(ULTRAMODERN_SCREEN_UPDATE_AFTER_VI "A VI's screen update queued after its framebuffer swap (always on with Emscripten)" OFF)
