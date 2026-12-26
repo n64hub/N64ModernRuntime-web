@@ -6,11 +6,19 @@ void ultramodern::schedule_running_thread(RDRAM_ARG PTR(OSThread) t_) {
     TO_PTR(OSThread, t_)->state = OSThreadState::QUEUED;
 }
 
+// Not at the top of the file, where games' own patches to it add theirs.
+#include "ultramodern/coroutines.hpp"
+#include "coroutine_threads.hpp"
+
 void swap_to_thread(RDRAM_ARG OSThread *to) {
     debug_printf("[Scheduling] Thread %d giving execution to thread %d\n", TO_PTR(OSThread, ultramodern::this_thread())->id, to->id);
     // Insert this thread in the running queue.
     ultramodern::thread_queue_insert(PASS_RDRAM ultramodern::running_queue, ultramodern::this_thread());
     TO_PTR(OSThread, ultramodern::this_thread())->state = OSThreadState::QUEUED;
+    if (ultramodern::coroutines::enabled()) {
+        ultramodern::coroutine_threads::run(to);
+        return;
+    }
     // Unpause the target thread and wait for this one to be unpaused.
     ultramodern::resume_thread_and_wait(PASS_RDRAM to);
 }

@@ -61,6 +61,11 @@ if (WIN32)
     add_compile_definitions(NOMINMAX)
 endif()
 
+# A running game copied and put back (librecomp/game_state.hpp).
+target_sources(librecomp PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/game_state.cpp"
+)
+
 add_subdirectory(${PROJECT_SOURCE_DIR}/../thirdparty/miniz ${CMAKE_CURRENT_BINARY_DIR}/miniz)
 
 # Load ROM (select_rom) takes the ROM inside a .zip, .7z, .gz, .xz or .tar (src/rom_archive*.cpp), with the LZMA SDK's

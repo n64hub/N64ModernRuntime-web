@@ -21,6 +21,7 @@
 #include "librecomp/game.hpp"
 #include "xxHash/xxh3.h"
 #include "ultramodern/ultramodern.hpp"
+#include "ultramodern/coroutines.hpp"
 #include "ultramodern/error_handling.hpp"
 #include "librecomp/addresses.hpp"
 #include "librecomp/mods.hpp"
@@ -946,6 +947,7 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
 
                 save_type = game_entry.save_type;
                 ultramodern::init_saving(rdram);
+                ultramodern::coroutines::begin_game();
 
 #ifdef __EMSCRIPTEN__
                 // What the renderer must build before the game draws (RT64's prebuilt shaders for the game's boot, where
