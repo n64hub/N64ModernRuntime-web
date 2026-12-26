@@ -21,9 +21,11 @@
 #include "librecomp/game.hpp"
 #include "xxHash/xxh3.h"
 #include "ultramodern/ultramodern.hpp"
+#include "ultramodern/coroutines.hpp"
 #include "ultramodern/error_handling.hpp"
 #include "ultramodern/save.hpp"
 #include "librecomp/addresses.hpp"
+#include "librecomp/written_pages.hpp"
 #include "librecomp/mods.hpp"
 #include "recompiler/live_recompiler.h"
 #ifdef RECOMP_ROM_ARCHIVES
@@ -475,6 +477,9 @@ recomp::RomValidationError recomp::select_rom(const std::filesystem::path& rom_p
         }
     }
 
+    // A ROM given on the command line is taken before anything else has made the config folder, on a first start.
+    std::error_code ec;
+    std::filesystem::create_directories(config_path, ec);
     write_file(config_path / game_entry.stored_filename(), rom_data);
     
     return recomp::RomValidationError::Good;
@@ -920,6 +925,7 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
                 }
 
                 recomp::init_heap(rdram, recomp::mod_rdram_start + mod_ram_used);
+                ultramodern::coroutines::begin_game();
 
                 ultramodern::set_save_type(game_entry.save_type);
                 ultramodern::init_saving(rdram, recomp::current_game_id());
@@ -1142,6 +1148,7 @@ void recomp::start(const recomp::Configuration& cfg) {
         ultramodern::error_handling::message_box("Failed to allocate memory!");
         return;
     }
+    rdram = recomp::written_pages::set_memory(rdram, mem_size, allocation_size);
 
     recomp::register_heap_exports();
     recomp::mods::register_config_exports();

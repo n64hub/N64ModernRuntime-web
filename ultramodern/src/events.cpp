@@ -17,6 +17,8 @@
 
 #include "ultramodern/rsp.hpp"
 #include "ultramodern/renderer_context.hpp"
+#include "ultramodern/game_state.hpp"
+#include "game_state_parts.hpp"
 
 static ultramodern::events::callbacks_t events_callbacks{};
 
@@ -539,6 +541,7 @@ void sp_complete() {
         return;
     }
 #endif
+    const auto counted = ultramodern::game_state::sp_done(std::this_thread::get_id() == events_context.sp.task_thread.get_id());
 
     uint8_t* rdram = events_context.rdram;
     std::lock_guard lock{ events_context.message_mutex };
@@ -550,6 +553,7 @@ void dp_complete() {
     if (ultramodern::renderer::take_rdp_done()) {
         return;
     }
+    const auto counted = ultramodern::game_state::dp_done();
 
     uint8_t* rdram = events_context.rdram;
     std::lock_guard lock{ events_context.message_mutex };
@@ -690,6 +694,7 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                 // TODO hook the parsed event up to the actual parsing point when a callback is added to RT64.
                 ultramodern::extensions::on_displaylist_parsed(displaylist);
                 ultramodern::extensions::on_displaylist_completed(displaylist);
+                ultramodern::game_state::graphics_task_over();
                 // printf("Renderer ProcessDList time: %d us\n", static_cast<u32>(std::chrono::duration_cast<std::chrono::microseconds>(renderer_end - renderer_start).count()));
             }
             else if (const auto* screen_update_action = std::get_if<ScreenUpdateAction>(&action)) {
@@ -783,6 +788,7 @@ bool ultramodern::reset_events() {
             }
         }
     }
+    game_state::forget_tasks();
 
     std::lock_guard lock{ events_context.message_mutex };
     events_context.sp.mq = NULLPTR;
@@ -798,6 +804,86 @@ bool ultramodern::reset_events() {
         events_context.vi.cur_state ^= 1;
     }
     return true;
+}
+
+// The tasks left as the messages were last delivered for a copy (settle_for_copy).
+static ultramodern::game_state::TasksLeft copy_left{};
+
+void ultramodern::game_state::settle_for_copy(RDRAM_ARG1) {
+    while (tasks_left().rsp != 0 && !exited) {
+        std::this_thread::yield();
+    }
+    // Every message sent by now is in RDRAM after this, and every one after it is counted in a copy as still to come. The
+    // VI's isn't: the next VI sends another.
+    const auto held = hold_tasks(copy_left);
+    std::lock_guard lock{ events_context.message_mutex };
+    deliver_messages(PASS_RDRAM1);
+}
+
+void ultramodern::game_state::settle_for_put_back() {
+    for (TasksLeft left = tasks_left(); (left.rsp != 0 || left.graphics != 0) && !exited; left = tasks_left()) {
+        std::this_thread::sleep_for(std::chrono::microseconds(100));
+    }
+}
+
+namespace {
+    // The events' part of a copy.
+    struct EventsState {
+        int cur_state;
+        int field;
+        ViState states[2];
+        ultramodern::renderer::ViRegs regs;
+        PTR(OSMesgQueue) mqs[4];
+        OSMesg msgs[4];
+        int32_t graphics_sp_left;
+        int32_t graphics_dp_left;
+    };
+}
+
+void ultramodern::game_state::copy_out_events(std::vector<uint8_t>& to) {
+    std::lock_guard lock{ events_context.message_mutex };
+    std::lock_guard vi_lock{ events_context.vi.update_mutex };
+    const auto& [sp, dp, ai, si] = std::tie(events_context.sp, events_context.dp, events_context.ai, events_context.si);
+    put(to, EventsState{
+        events_context.vi.cur_state, events_context.vi.field,
+        { events_context.vi.states[0], events_context.vi.states[1] }, events_context.vi.regs,
+        { sp.mq, dp.mq, ai.mq, si.mq }, { sp.msg, dp.msg, ai.msg, si.msg },
+        copy_left.graphics_sp, copy_left.graphics_dp });
+}
+
+void ultramodern::game_state::put_back_events(const uint8_t*& from) {
+    EventsState state;
+    take(from, state);
+    {
+        std::lock_guard vi_lock{ events_context.vi.update_mutex };
+        events_context.vi.cur_state = state.cur_state;
+        events_context.vi.field = state.field;
+        events_context.vi.states[0] = state.states[0];
+        events_context.vi.states[1] = state.states[1];
+        events_context.vi.regs = state.regs;
+    }
+    {
+        std::lock_guard lock{ events_context.message_mutex };
+        int i = 0;
+        const auto put_queue = [&](auto& event) {
+            event.mq = state.mqs[i];
+            event.msg = state.msgs[i++];
+        };
+        put_queue(events_context.sp);
+        put_queue(events_context.dp);
+        put_queue(events_context.ai);
+        put_queue(events_context.si);
+        // The messages that came before this are the game's that is left.
+        clear_external_messages();
+    }
+    // The display lists the renderer had in hand at the copy have long been drawn, or never will be: the game only hears
+    // that they are done.
+    for (int32_t left = 0; left < state.graphics_sp_left; left++) {
+        sp_complete();
+    }
+    for (int32_t left = 0; left < state.graphics_dp_left; left++) {
+        dp_complete();
+    }
 }
 
 static std::atomic<bool> present_at_swap{ false };
