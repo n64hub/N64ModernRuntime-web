@@ -476,6 +476,9 @@ recomp::RomValidationError recomp::select_rom(const std::filesystem::path& rom_p
         }
     }
 
+    // A ROM given on the command line is taken before anything else has made the config folder, on a first start.
+    std::error_code ec;
+    std::filesystem::create_directories(config_path, ec);
     write_file(config_path / game_entry.stored_filename(), rom_data);
     
     return recomp::RomValidationError::Good;
