@@ -7,9 +7,9 @@
 void copy_out_save(std::vector<uint8_t>& to);
 size_t put_back_save(const uint8_t* from);
 
-size_t recomp::game_state::rdram_size() {
+void recomp::game_state::rdram_parts(RDRAM_ARG std::vector<Part>& parts) {
     // The heap is the last thing in it.
-    return recomp::heap_end() - 0x80000000U;
+    parts.assign({ { rdram, recomp::heap_end() - 0x80000000U, false } });
 }
 
 void recomp::game_state::copy_out(std::vector<uint8_t>& to) {

@@ -16,9 +16,15 @@ using ultramodern::game_state::possible;
 using ultramodern::game_state::settle_for_copy;
 using ultramodern::game_state::settle_for_put_back;
 
-// How much of RDRAM a copy of the game must hold, from 0x80000000: the game's, the patches', the mods' and the heap's. It
-// can grow as the game runs, by bytes that were 0 until then.
-size_t rdram_size();
+// What a copy of the game must hold of RDRAM: the game's, the patches', the mods' and the heap's. One part from
+// 0x80000000, unless the runtime keeps more games at once, each its own. The last can grow as the game runs, by bytes
+// that were 0 until then. To put a copy back, first its state (put_back), then the parts as they are listed after that.
+struct Part {
+    uint8_t* at;
+    size_t size;
+    bool still;  // nothing has written it since the last copy_out or put_back
+};
+void rdram_parts(RDRAM_ARG std::vector<Part>& parts);
 
 void copy_out(std::vector<uint8_t>& to);
 size_t put_back(const uint8_t* from);
