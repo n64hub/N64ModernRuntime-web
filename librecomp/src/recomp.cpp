@@ -24,6 +24,7 @@
 #include "ultramodern/coroutines.hpp"
 #include "ultramodern/error_handling.hpp"
 #include "librecomp/addresses.hpp"
+#include "librecomp/written_pages.hpp"
 #include "librecomp/mods.hpp"
 #include "recompiler/live_recompiler.h"
 #ifdef RECOMP_ROM_ARCHIVES
@@ -1190,6 +1191,7 @@ void recomp::start(const recomp::Configuration& cfg) {
         ultramodern::error_handling::message_box("Failed to allocate memory!");
         return;
     }
+    rdram = recomp::written_pages::set_memory(rdram, mem_size, allocation_size);
 
     recomp::register_heap_exports();
     recomp::mods::register_config_exports();

@@ -64,6 +64,7 @@ endif()
 # A running game copied and put back (librecomp/game_state.hpp).
 target_sources(librecomp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/src/game_state.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/written_pages.cpp"
 )
 
 add_subdirectory(${PROJECT_SOURCE_DIR}/../thirdparty/miniz ${CMAKE_CURRENT_BINARY_DIR}/miniz)

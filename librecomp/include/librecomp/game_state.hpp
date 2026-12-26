@@ -26,6 +26,13 @@ struct Part {
 };
 void rdram_parts(RDRAM_ARG std::vector<Part>& parts);
 
+// Before recomp::start, for a recomp that will ask written_pages. Costs nothing until it does.
+void track_writes();
+// The 4 KB pages of a part that may have been written since this was last asked for them (or since the start), by their
+// number in it, and counts anew. A page is counted anew before it is told, so a caller that reads them after this misses
+// nothing. False where the system can't tell, or `at` is no memory of RDRAM's own: then any page may have been.
+bool written_pages(const uint8_t* at, size_t size, std::vector<uint32_t>& pages);
+
 void copy_out(std::vector<uint8_t>& to);
 size_t put_back(RDRAM_ARG const uint8_t* from);
 
