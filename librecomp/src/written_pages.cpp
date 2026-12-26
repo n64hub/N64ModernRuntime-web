@@ -25,13 +25,22 @@ void recomp::game_state::track_writes() {
     tracked = true;
 }
 
-bool recomp::written_pages::tracked() {
-    return ::tracked;
-}
-
-void recomp::written_pages::set_memory(uint8_t* rdram, size_t size) {
+uint8_t* recomp::written_pages::set_memory(uint8_t* rdram, size_t size, [[maybe_unused]] size_t reserved) {
+#if defined(_WIN32)
+    if (tracked) {
+        void* const watched = VirtualAlloc(nullptr, reserved, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_NOACCESS);
+        if (watched != nullptr && VirtualAlloc(watched, size, MEM_COMMIT, PAGE_READWRITE) != nullptr) {
+            VirtualFree(rdram, 0, MEM_RELEASE);
+            rdram = static_cast<uint8_t*>(watched);
+        }
+        else if (watched != nullptr) {
+            VirtualFree(watched, 0, MEM_RELEASE);
+        }
+    }
+#endif
     memory = rdram;
     memory_size = size;
+    return rdram;
 }
 
 #if defined(_WIN32)

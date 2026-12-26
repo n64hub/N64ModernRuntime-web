@@ -8,9 +8,9 @@
 
 namespace recomp::written_pages {
 
-// Whether track_writes was called: Windows must be told as RDRAM is reserved.
-bool tracked();
-void set_memory(uint8_t* rdram, size_t size);
+// RDRAM as recomp.cpp has just reserved it (`reserved` bytes, the first `size` of them committed), and as the game is to
+// use it: where track_writes was called, Windows must be told as memory is reserved, so another takes its place.
+uint8_t* set_memory(uint8_t* rdram, size_t size, size_t reserved);
 
 } // namespace recomp::written_pages
 
