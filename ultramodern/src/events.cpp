@@ -887,8 +887,8 @@ void ultramodern::game_state::put_back_events(const uint8_t*& from) {
     put_queue(events_context.dp);
     put_queue(events_context.ai);
     put_queue(events_context.si);
-    // The messages that came before this are the game's that is left. The display lists the renderer had in hand then have long been drawn, or never will be: the game only hears that
-    // they are done.
+    // The messages that came before this are the game's that is left. The display lists the renderer had in hand at the
+    // copy have long been drawn, or never will be: the game only hears that they are done.
     clear_external_messages();
     for (int32_t left = 0; left < state.graphics_sp_left; left++) {
         ultramodern::enqueue_external_message_src(events_context.sp.mq, events_context.sp.msg, false, ultramodern::EventMessageSource::Sp);
