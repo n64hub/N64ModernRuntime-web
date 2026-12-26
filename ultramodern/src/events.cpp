@@ -541,9 +541,9 @@ void sp_complete() {
         return;
     }
 #endif
+    const auto counted = ultramodern::game_state::sp_done(std::this_thread::get_id() == events_context.sp.task_thread.get_id());
 
     uint8_t* rdram = events_context.rdram;
-    const auto counted = ultramodern::game_state::sp_done(std::this_thread::get_id() == events_context.sp.task_thread.get_id());
     std::lock_guard lock{ events_context.message_mutex };
     ultramodern::enqueue_external_message_src(events_context.sp.mq, events_context.sp.msg, false, ultramodern::EventMessageSource::Sp);
 }
@@ -553,9 +553,9 @@ void dp_complete() {
     if (ultramodern::renderer::take_rdp_done()) {
         return;
     }
+    const auto counted = ultramodern::game_state::dp_done();
 
     uint8_t* rdram = events_context.rdram;
-    const auto counted = ultramodern::game_state::dp_done();
     std::lock_guard lock{ events_context.message_mutex };
     ultramodern::enqueue_external_message_src(events_context.dp.mq, events_context.dp.msg, false, ultramodern::EventMessageSource::Dp);
 }
