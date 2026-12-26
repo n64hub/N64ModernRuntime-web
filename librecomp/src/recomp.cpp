@@ -21,6 +21,7 @@
 #include "librecomp/game.hpp"
 #include "xxHash/xxh3.h"
 #include "ultramodern/ultramodern.hpp"
+#include "ultramodern/coroutines.hpp"
 #include "ultramodern/error_handling.hpp"
 #include "librecomp/addresses.hpp"
 #include "librecomp/mods.hpp"
@@ -943,6 +944,7 @@ bool wait_for_game_started(uint8_t* rdram, recomp_context* context) {
                 }
 
                 recomp::init_heap(rdram, recomp::mod_rdram_start + mod_ram_used);
+                ultramodern::coroutines::begin_game();
 
                 save_type = game_entry.save_type;
                 ultramodern::init_saving(rdram);

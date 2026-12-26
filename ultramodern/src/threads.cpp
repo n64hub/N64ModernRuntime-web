@@ -8,6 +8,8 @@
 #include "blockingconcurrentqueue.h"
 
 #include "ultramodern/threads.hpp"
+#include "ultramodern/coroutines.hpp"
+#include "coroutine_threads.hpp"
 
 // Native APIs only used to set thread names for easier debugging
 #ifdef _WIN32
@@ -188,12 +190,23 @@ void run_next_thread(RDRAM_ARG1) {
 }
 
 void ultramodern::run_next_thread_and_wait(RDRAM_ARG1) {
+    if (coroutines::enabled()) {
+        if (thread_queue_empty(PASS_RDRAM running_queue)) {
+            throw std::runtime_error("No threads left to run!\n");
+        }
+        coroutine_threads::run(PASS_RDRAM TO_PTR(OSThread, thread_queue_pop(PASS_RDRAM running_queue)));
+        return;
+    }
     UltraThreadContext* cur_context = TO_PTR(OSThread, thread_self)->context;
     run_next_thread(PASS_RDRAM1);
     wait_for_resumed(PASS_RDRAM cur_context);
 }
 
 void ultramodern::resume_thread_and_wait(RDRAM_ARG OSThread *t) {
+    if (coroutines::enabled()) {
+        coroutine_threads::run(PASS_RDRAM t);
+        return;
+    }
     UltraThreadContext* cur_context = TO_PTR(OSThread, thread_self)->context;
     resume_thread(t);
     wait_for_resumed(PASS_RDRAM cur_context);
@@ -275,6 +288,10 @@ extern "C" void osStartThread(RDRAM_ARG PTR(OSThread) t_) {
     // Otherwise, immediately start the thread and terminate this one.
     else {
         t->state = OSThreadState::QUEUED;
+        if (ultramodern::coroutines::enabled()) {
+            ultramodern::coroutine_threads::start_first(PASS_RDRAM t_);
+            return;
+        }
         resume_thread(t);
         //throw ultramodern::thread_terminated{};
     }
@@ -290,6 +307,11 @@ extern "C" void osCreateThread(RDRAM_ARG PTR(OSThread) t_, OSId id, PTR(thread_f
     t->id = id;
     t->state = OSThreadState::STOPPED;
     t->sp = sp - 0x10; // Set up the first stack frame
+
+    if (ultramodern::coroutines::enabled()) {
+        ultramodern::coroutine_threads::create(PASS_RDRAM t_, entrypoint, arg);
+        return;
+    }
 
     // Spawn a new thread, which will immediately pause itself and wait until it's been started.
     // Pass the context as an argument to the thread function to ensure that it can't get cleared before the thread captures its value.
@@ -351,6 +373,10 @@ extern "C" void osDestroyThread(RDRAM_ARG PTR(OSThread) t_) {
     // Otherwise if the thread isn't stopped, remove it from its currrent queue., 
     if (t->state != OSThreadState::STOPPED) {
         ultramodern::thread_queue_remove(PASS_RDRAM t->queue, t_);
+    }
+    if (ultramodern::coroutines::enabled()) {
+        ultramodern::coroutine_threads::destroy(t);
+        return;
     }
     // Check if the thread has already been destroyed to prevent destroying it again.
     UltraThreadContext* cur_context = t->context;
