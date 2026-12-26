@@ -27,7 +27,7 @@ struct Part {
 void rdram_parts(RDRAM_ARG std::vector<Part>& parts);
 
 void copy_out(std::vector<uint8_t>& to);
-size_t put_back(const uint8_t* from);
+size_t put_back(RDRAM_ARG const uint8_t* from);
 
 } // namespace recomp::game_state
 

@@ -18,7 +18,7 @@ void recomp::game_state::copy_out(std::vector<uint8_t>& to) {
     ultramodern::game_state::copy_out(to);
 }
 
-size_t recomp::game_state::put_back(const uint8_t* from) {
+size_t recomp::game_state::put_back(RDRAM_ARG const uint8_t* from) {
     const uint8_t* at = from;
     at += recomp::overlays::put_back_loaded_overlays(at);
     at += put_back_save(at);
