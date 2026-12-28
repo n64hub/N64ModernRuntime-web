@@ -251,8 +251,12 @@ extern std::atomic_bool exited;
 // presents of each of those frames, and presented 63-64 a second on a 60 Hz display. So where a timed wait ends late,
 // the VI thread waits for the browser's animation frames, whose futex wake comes at once, and a VI comes at the first
 // frame less than half a VI before its time: on a 60 Hz display every VI is a frame apart. A timed wait to the VI's time
-// stays as the fallback, for a page whose frames have stopped (hidden). Elsewhere (Chrome, a finer timer) the VI thread
-// sleeps as before.
+// stays as the fallback, for a page whose frames have stopped (hidden). And no VI comes less than half a VI after the
+// last: where frames are missed or themselves come on the timer's tick, a VI could end late on the tick and the next on a
+// frame 0-2 ms behind it. A game whose scheduler looks for a sound task once a retrace starts none at the second of such
+// a pair, and nothing makes that sound up: Mario Party 3 lost a fifth of its sound with a quarter of its VIs so. A VI
+// already due when the VI thread gets to it still comes at once (vi_sleep_until()).
+// Elsewhere (Chrome, a finer timer) the VI thread sleeps as before.
 // It sits up here, apart from vi_thread_func, because a recomp's own patch to the VI thread adds its state just above
 // that function (CBFD-Recompiled's remaining_retraces), and a block there kept such a patch from applying.
 namespace {
@@ -331,7 +335,10 @@ namespace {
     }
 
     // Holds the VI thread until about the given time, ending on the first animation frame to come less than half a VI
-    // before it, or at the time if none comes by then. False where a timed wait ends on time, and the caller sleeps itself.
+    // before it, or at the time if none comes by then, but not less than half a VI after the last VI it ended. A VI
+    // already due as this is called still comes at once: delay_vis() moved it there (a game's fast-forward), or the
+    // thread was held. How long it has been due can't be told here: the VI thread's loop makes an overdue time now.
+    // False where a timed wait ends on time, and the caller sleeps itself.
     // While timed waits are judged on time it first waits up to 100 us for a frame, no longer than the caller's own sleep
     // would have taken, and judges that wait if it ended on its time (vi_wait_ended()): a frame's wake says nothing of
     // the timer.
@@ -353,13 +360,20 @@ namespace {
             return true;
         }();
 
-        const double end = emscripten_get_now() + std::chrono::duration<double, std::milli>(time_point - std::chrono::high_resolution_clock::now()).count();
-        const double from = end - 1000.0 / (2 * 60 * ultramodern::get_speed_multiplier());
+        static double last_vi = 0.0;
+        const double half_vi = 1000.0 / (2 * 60 * ultramodern::get_speed_multiplier());
+        const double start = emscripten_get_now();
+        const double left = std::chrono::duration<double, std::milli>(time_point - std::chrono::high_resolution_clock::now()).count();
+        const double due = start + left;
+        const double spaced = (left > 0.0) ? (last_vi + half_vi) : 0.0;
+        const double from = std::max(due - half_vi, spaced);
+        const double end = std::max(due, spaced);
         uint32_t serial = vi_frame_serial;
         for (;;) {
             const double now = emscripten_get_now();
             const uint32_t current = vi_frame_serial;
             if ((now >= end) || ((current != serial) && (now >= from))) {
+                last_vi = now;
                 return true;
             }
 
