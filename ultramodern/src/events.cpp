@@ -354,31 +354,29 @@ namespace {
             return false;
         }
 
+        // Recomps' own patches change the VI rate in the lines below, so half a VI is from there to the end.
+        static double last_vi = 0.0;
+        const bool already_due = time_point <= std::chrono::high_resolution_clock::now();
         [[maybe_unused]] static const bool started = []() {
             emscripten_proxy_async(emscripten_proxy_get_system_queue(), emscripten_main_runtime_thread_id(), vi_start_frames, nullptr);
             fprintf(stderr, "ultramodern: timed waits end late on this page, so VIs come on the browser's animation frames\n");
             return true;
         }();
 
-        static double last_vi = 0.0;
-        const double half_vi = 1000.0 / (2 * 60 * ultramodern::get_speed_multiplier());
-        const double start = emscripten_get_now();
-        const double left = std::chrono::duration<double, std::milli>(time_point - std::chrono::high_resolution_clock::now()).count();
-        const double due = start + left;
-        const double spaced = (left > 0.0) ? (last_vi + half_vi) : 0.0;
-        const double from = std::max(due - half_vi, spaced);
-        const double end = std::max(due, spaced);
+        const double end = emscripten_get_now() + std::chrono::duration<double, std::milli>(time_point - std::chrono::high_resolution_clock::now()).count();
+        const double from = end - 1000.0 / (2 * 60 * ultramodern::get_speed_multiplier());
         uint32_t serial = vi_frame_serial;
         for (;;) {
             const double now = emscripten_get_now();
             const uint32_t current = vi_frame_serial;
-            if ((now >= end) || ((current != serial) && (now >= from))) {
+            const double spaced = already_due ? now : (last_vi + (end - from));
+            if ((now >= spaced) && ((now >= end) || ((current != serial) && (now >= from)))) {
                 last_vi = now;
                 return true;
             }
 
             serial = current;
-            emscripten_futex_wait(&vi_frame_serial, serial, end - now);
+            emscripten_futex_wait(&vi_frame_serial, serial, std::max(end, spaced) - now);
         }
     }
 }
