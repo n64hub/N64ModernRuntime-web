@@ -28,7 +28,8 @@ void settle_for_put_back();
 
 // From aside's function.
 void copy_out(std::vector<uint8_t>& to);
-// Returns how much of it was read. RDRAM is still to be put back.
+// Returns how much of it was read. RDRAM is still to be put back, before aside's function returns: the renderer waits
+// until then, and is told (renderer::RendererContext::rdram_put_back).
 size_t put_back(const uint8_t* from);
 
 } // namespace ultramodern::game_state

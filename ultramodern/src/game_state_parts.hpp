@@ -56,6 +56,10 @@ void put_back_messages(const uint8_t*& from);
 // events.cpp
 void copy_out_events(std::vector<uint8_t>& to);
 void put_back_events(const uint8_t*& from);
+// The renderer reads nothing of RDRAM between the two: from the end of a put_back, whose caller then puts RDRAM back, to
+// the end of the coroutines::aside() all of that ran in, where the renderer takes RDRAM as it is then.
+void hold_renderer();
+void let_renderer_go_on();
 // timer.cpp
 bool timers_used();
 void copy_out_clock(std::vector<uint8_t>& to);

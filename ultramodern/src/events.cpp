@@ -43,6 +43,10 @@ struct DummyWorkloadAction {
 
 struct PrepareForGameAction {
     moodycamel::LightweightSemaphore* done;
+    // Set where a copy of the game's state is being put back instead (ultramodern::game_state::hold_renderer): the graphics
+    // thread waits for its RDRAM, then has the renderer take it as it is, with these (RendererContext::rdram_put_back). No
+    // action of its own: several games add theirs to the line below, which a change of it here would meet.
+    const uint32_t (*put_back_shown)[2] = nullptr;
 };
 
 using Action = std::variant<SpTaskAction, ScreenUpdateAction, UpdateConfigAction, DummyWorkloadAction, PrepareForGameAction>;
@@ -233,6 +237,13 @@ uint64_t total_vis = 0;
 
 
 extern std::atomic_bool exited;
+
+// ultramodern::game_state::hold_renderer's: the graphics thread waits, and RDRAM is back. holding_renderer is the game
+// threads' alone.
+static moodycamel::LightweightSemaphore renderer_held;
+static moodycamel::LightweightSemaphore rdram_is_back;
+static bool holding_renderer = false;
+static uint32_t put_back_shown[2];
 
 #if defined(__EMSCRIPTEN_PTHREADS__)
 #include <algorithm>
@@ -726,6 +737,12 @@ void gfx_thread_func(uint8_t* rdram, moodycamel::LightweightSemaphore* thread_re
                 renderer_context->send_dummy_workload(dummy_workload_action->fb_address);
             }
             else if (const auto* prepare_action = std::get_if<PrepareForGameAction>(&action)) {
+                if (prepare_action->put_back_shown != nullptr) {
+                    prepare_action->done->signal();
+                    rdram_is_back.wait();
+                    renderer_context->rdram_put_back(*prepare_action->put_back_shown);
+                    continue;
+                }
                 renderer_context->prepare_for_game();
                 prepare_action->done->signal();
             }
@@ -895,6 +912,30 @@ void ultramodern::game_state::put_back_events(const uint8_t*& from) {
     }
     for (int32_t left = 0; left < state.graphics_dp_left; left++) {
         dp_complete();
+    }
+}
+
+void ultramodern::game_state::hold_renderer() {
+    {
+        std::lock_guard lock{ events_context.vi.update_mutex };
+        for (int i = 0; i < 2; i++) {
+            put_back_shown[i] = static_cast<uint32_t>(events_context.vi.states[i].framebuffer) & 0x1FFFFFFF;
+        }
+    }
+    events_context.action_queue.enqueue(PrepareForGameAction{ &renderer_held, &put_back_shown });
+    while (!renderer_held.wait(1000)) {
+        if (exited) {
+            // The program is closing: the graphics thread, if it gets to the action yet, isn't to wait.
+            rdram_is_back.signal();
+            return;
+        }
+    }
+    holding_renderer = true;
+}
+
+void ultramodern::game_state::let_renderer_go_on() {
+    if (std::exchange(holding_renderer, false)) {
+        rdram_is_back.signal();
     }
 }
 
