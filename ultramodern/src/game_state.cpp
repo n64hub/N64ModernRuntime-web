@@ -84,5 +84,6 @@ size_t ultramodern::game_state::put_back(const uint8_t* from) {
     size_t size;
     take(at, size);
     coroutines::put_back(at, size);
+    hold_renderer();
     return at + size - from;
 }

@@ -1,5 +1,7 @@
 #include "ultramodern/coroutines.hpp"
 
+#include "game_state_parts.hpp"
+
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -237,6 +239,7 @@ void run_entry() {
 void run_beside() {
     while (true) {
         asked.f(asked.arg);
+        ultramodern::game_state::let_renderer_go_on();
         ultramodern_coroutine_switch(&beside_at, table.running == host ? host_at : table.each[table.running].at);
     }
 }

@@ -93,6 +93,11 @@ namespace ultramodern {
                 // what the renderer has to build before the game draws is built here, where it holds up nothing the
                 // player hears, rather than at the game's first frames, where the game waits with its sound started.
                 virtual void prepare_for_game() {}
+                // Called on the graphics thread after a copy of the game's state was put back (game_state.hpp), RDRAM with
+                // it, before anything the game then draws or shows: what the renderer compares with RDRAM to find a
+                // framebuffer the CPU wrote to has to start over from here. `shown` are the framebuffers the video
+                // interface shows now and next (physical addresses), whose pictures stay until the game draws them again.
+                virtual void rdram_put_back(const uint32_t (&shown)[2]) { (void)shown; }
 
             protected:
                 SetupResult setup_result;
