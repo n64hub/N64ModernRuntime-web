@@ -504,6 +504,18 @@ void vi_thread_func() {
         }
         total_vis = new_total_vis;
 
+        // Before the game starts, a VI sends its dummy frame only once the graphics thread has taken the last one. That
+        // thread can be slower than the VIs (a busy graphics card, a display under 60 Hz), and nothing else holds them back
+        // here as a game's own frames do: the frames piled up, and a change of the settings, queued behind them, came later
+        // the longer the launcher had been open (17 s after the press, in a launcher open for half a minute).
+        if (!ultramodern::is_game_started() && (events_context.action_queue.size_approx() != 0)) {
+            if (events_callbacks.vi_callback != nullptr) {
+                events_callbacks.vi_callback();
+            }
+            total_vis = ultramodern::vi_delay_count(total_vis);
+            continue;
+        }
+
         // If the game hasn't started yet, set a dummy VI mode and origin.
         if (!ultramodern::is_game_started()) {
             static bool odd = false;
