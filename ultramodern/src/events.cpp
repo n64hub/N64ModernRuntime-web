@@ -474,14 +474,6 @@ void vi_thread_func() {
             // printf("Skipping the next VI wait\n");
             next = std::chrono::high_resolution_clock::now();
         }
-        // Before the game starts, no VI until the graphics thread has taken the last one's dummy frame. That thread can be
-        // slower than the VIs (a busy graphics card), and nothing else holds them back here as a game's own frames do: the
-        // frames piled up, and a change of the settings, queued behind them, came later the longer the launcher had been
-        // open (17 s after the press, in a launcher open for half a minute). It waits here, not where the frame is sent,
-        // so that a recomp's own patches to those lines still apply.
-        while (!ultramodern::is_game_started() && (events_context.action_queue.size_approx() != 0) && !exited) {
-            std::this_thread::sleep_for(1ms);
-        }
 #if ULTRAMODERN_VIS_WAIT_FOR_RENDERER
         // No VI while the graphics thread is stalled in one action (renderer_stalled()); the next comes once it isn't.
         while (renderer_stalled() && !exited) {
@@ -558,6 +550,15 @@ void vi_thread_func() {
 
         if (events_callbacks.vi_callback != nullptr) {
             events_callbacks.vi_callback();
+        }
+
+        // Before the game starts, the next VI waits until the graphics thread has taken this one's dummy frame. That thread
+        // can be slower than the VIs (a busy graphics card), and nothing else holds them back here as a game's own frames
+        // do: the frames piled up, and a change of the settings, queued behind them, came later the longer the launcher had
+        // been open (17 s after the press, in a launcher open for half a minute). It waits here, not where the frame is
+        // sent or the VI timed, so that the recomps' own patches to those lines still apply.
+        while (!ultramodern::is_game_started() && (events_context.action_queue.size_approx() != 0) && !exited) {
+            std::this_thread::sleep_for(1ms);
         }
 
         // This VI's count on the clock delay_vis() moved: the next one's time, and its count, with it.
